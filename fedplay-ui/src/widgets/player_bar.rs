@@ -3,7 +3,7 @@
 use fedplay_audio::GStreamerPlayer;
 use fedplay_core::{PlaybackState, Track};
 use gtk4::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Modos de repetição da Player Bar
@@ -58,6 +58,10 @@ pub struct PlayerBar {
     shuffle_enabled: Rc<RefCell<bool>>,
     repeat_mode: Rc<RefCell<RepeatMode>>,
     is_favorite: Rc<RefCell<bool>>,
+    current_time: gtk4::Label,
+    total_time: gtk4::Label,
+    progress_scale: gtk4::Scale,
+    updating_progress: Rc<Cell<bool>>,
 }
 
 impl PlayerBar {
@@ -214,8 +218,29 @@ impl PlayerBar {
         current_time.add_css_class("numeric-mono");
 
         let scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
+
         scale.set_draw_value(false);
         scale.set_size_request(300, -1);
+        scale.set_range(0.0, 1.0);
+        scale.set_increments(1.0, 5.0);
+        scale.set_sensitive(false);
+
+        let updating_progress = Rc::new(Cell::new(false));
+
+        let player_seek = Rc::clone(&player);
+        let updating_seek = Rc::clone(&updating_progress);
+
+        scale.connect_value_changed(move |scale| {
+            if updating_seek.get() {
+                return;
+            }
+
+            let position_ms = scale.value().round() as u64;
+
+            if let Err(error) = player_seek.borrow().seek(position_ms) {
+                eprintln!("[Fedplay UI] Erro ao procurar posição: {error}");
+            }
+        });
 
         let total_time = gtk4::Label::new(Some("0:00"));
         total_time.add_css_class("numeric-mono");
@@ -247,7 +272,7 @@ impl PlayerBar {
             widget: bar,
             title_label,
             artist_label,
-            cover_image, // ← Guardar referência
+            cover_image,
             play_button,
             shuffle_button,
             repeat_button,
@@ -256,6 +281,10 @@ impl PlayerBar {
             shuffle_enabled,
             repeat_mode,
             is_favorite,
+            current_time,
+            total_time,
+            progress_scale: scale,
+            updating_progress,
         }
     }
 
@@ -328,6 +357,24 @@ impl PlayerBar {
         self.current_track.borrow().clone()
     }
 
+    /// Atualiza o progresso da reprodução na interface.
+    pub fn update_progress(&self, position_ms: u64, duration_ms: u64) {
+        let duration = duration_ms.max(1);
+
+        self.updating_progress.set(true);
+
+        self.progress_scale.set_range(0.0, duration as f64);
+        self.progress_scale
+            .set_value(position_ms.min(duration_ms) as f64);
+
+        self.progress_scale.set_sensitive(duration_ms > 0);
+
+        self.current_time.set_text(&format_time(position_ms));
+        self.total_time.set_text(&format_time(duration_ms));
+
+        self.updating_progress.set(false);
+    }
+
     /// Atualiza o botão de reprodução conforme o estado real do player.
     pub fn set_playback_state(&self, state: PlaybackState) {
         match state {
@@ -357,5 +404,22 @@ impl PlayerBar {
 
     pub fn is_current_favorite(&self) -> bool {
         *self.is_favorite.borrow()
+    }
+}
+
+// Funcoes auxiliares
+
+/// Formata milissegundos no formato mm:ss ou hh:mm:ss.
+fn format_time(milliseconds: u64) -> String {
+    let total_seconds = milliseconds / 1000;
+
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }

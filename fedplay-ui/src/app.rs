@@ -2,7 +2,7 @@ use crate::views::{EmptyView, LibraryView, PlaylistsView, TagEditorDialog};
 use crate::widgets::{PlayerBar, Sidebar};
 
 use fedplay_audio::{GStreamerPlayer, PlayerEvent};
-use fedplay_core::{Database, LibraryManager, Track, TrackMetadata, read_metadata};
+use fedplay_core::{Database, LibraryManager, PlaybackState, Track, TrackMetadata, read_metadata};
 
 use gtk4::glib::{self, ControlFlow};
 use gtk4::prelude::*;
@@ -51,11 +51,6 @@ impl FedplayApp {
             eprintln!("Não foi possível iniciar a monitorização do áudio: {error}");
         }
 
-        // Ativar a monitorização dos eventos do GStreamer.
-        if let Err(error) = self.player.borrow_mut().attach_bus_watch() {
-            eprintln!("Não foi possível iniciar a monitorização do áudio: {error}");
-        }
-
         let window = self.build_main_window();
 
         let toast_overlay = adw::ToastOverlay::new();
@@ -75,8 +70,8 @@ impl FedplayApp {
                             PlayerEvent::EndOfStream => {
                                 println!("[Fedplay UI] A faixa terminou.");
 
-                                player_bar_events
-                                    .set_playback_state(fedplay_core::PlaybackState::Stopped);
+                                player_bar_events.set_playback_state(PlaybackState::Stopped);
+                                player_bar_events.update_progress(0, 0);
                             }
 
                             PlayerEvent::Error { message, debug } => {
@@ -86,8 +81,8 @@ impl FedplayApp {
                                     eprintln!("[Fedplay UI] Detalhes: {details}");
                                 }
 
-                                player_bar_events
-                                    .set_playback_state(fedplay_core::PlaybackState::Stopped);
+                                player_bar_events.set_playback_state(PlaybackState::Stopped);
+                                player_bar_events.update_progress(0, 0);
                             }
 
                             PlayerEvent::StateChanged(state) => {
@@ -108,6 +103,29 @@ impl FedplayApp {
                 ControlFlow::Continue
             });
         }
+
+        // Sincronizar periodicamente o progresso da reprodução.
+        let player_progress = Rc::clone(&self.player);
+        let player_bar_progress = Rc::clone(&player_bar);
+
+        glib::timeout_add_local(Duration::from_millis(250), move || {
+            let player = player_progress.borrow();
+            let state = player.get_state();
+
+            if state.playback == PlaybackState::Stopped {
+                player_bar_progress.update_progress(0, 0);
+                return ControlFlow::Continue;
+            }
+
+            let position = player.get_position();
+            let duration = player.get_duration();
+
+            if let (Some(position), Some(duration)) = (position, duration) {
+                player_bar_progress.update_progress(position, duration);
+            }
+
+            ControlFlow::Continue
+        });
 
         let sidebar = Sidebar::new();
 

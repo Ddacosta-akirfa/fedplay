@@ -100,6 +100,7 @@ impl GStreamerPlayer {
         state.current_track_id = Some(track.id);
         state.playback = PlaybackState::Stopped;
         state.position_ms = 0;
+        state.duration_ms = 0;
 
         Ok(())
     }
@@ -169,6 +170,32 @@ impl GStreamerPlayer {
             .lock()
             .map(|state| state.clone())
             .unwrap_or_default()
+    }
+
+    /// Consulta a posição atual da reprodução, em milissegundos.
+    pub fn get_position(&self) -> Option<u64> {
+        let position = self.player.query_position::<gstreamer::ClockTime>()?;
+
+        let position_ms = position.mseconds();
+
+        if let Ok(mut state) = self.state.lock() {
+            state.position_ms = position_ms;
+        }
+
+        Some(position_ms)
+    }
+
+    /// Consulta a duração total da faixa, em milissegundos.
+    pub fn get_duration(&self) -> Option<u64> {
+        let duration = self.player.query_duration::<gstreamer::ClockTime>()?;
+
+        let duration_ms = duration.mseconds();
+
+        if let Ok(mut state) = self.state.lock() {
+            state.duration_ms = duration_ms;
+        }
+
+        Some(duration_ms)
     }
 
     /// Procura uma posição específica, em milissegundos.
