@@ -1,10 +1,28 @@
 //! Implementação do player usando GStreamer
 
 use fedplay_core::{PlaybackState, PlayerState, Track};
+use gstreamer::glib::ControlFlow;
 use gstreamer::prelude::*;
 use gstreamer::{Element, ElementFactory, State as GstState};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
+
+/// Eventos emitidos pelo backend de áudio.
+#[derive(Debug, Clone)]
+pub enum PlayerEvent {
+    /// A faixa terminou de ser reproduzida.
+    EndOfStream,
+
+    /// Ocorreu um erro durante a reprodução.
+    Error {
+        message: String,
+        debug: Option<String>,
+    },
+
+    /// O estado de reprodução foi alterado.
+    StateChanged(PlaybackState),
+}
 
 #[derive(Error, Debug)]
 pub enum AudioError {
@@ -25,6 +43,9 @@ pub enum AudioError {
 pub struct GStreamerPlayer {
     player: Element,
     state: Arc<Mutex<PlayerState>>,
+    bus_watch: Option<gstreamer::bus::BusWatchGuard>,
+    event_tx: Sender<PlayerEvent>,
+    event_rx: Option<Receiver<PlayerEvent>>,
 }
 
 impl GStreamerPlayer {
@@ -38,7 +59,15 @@ impl GStreamerPlayer {
 
         let state = Arc::new(Mutex::new(PlayerState::default()));
 
-        Ok(Self { player, state })
+        let (event_tx, event_rx) = mpsc::channel();
+
+        Ok(Self {
+            player,
+            state,
+            bus_watch: None,
+            event_tx,
+            event_rx: Some(event_rx),
+        })
     }
 
     /// Interrompe a faixa anterior e carrega uma nova.
@@ -128,6 +157,12 @@ impl GStreamerPlayer {
         Ok(())
     }
 
+    /// Disponibiliza o receptor dos eventos do player.
+    /// Só pode ser chamado uma vez.
+    pub fn take_events(&mut self) -> Option<Receiver<PlayerEvent>> {
+        self.event_rx.take()
+    }
+
     /// Devolve uma cópia do estado interno do leitor.
     pub fn get_state(&self) -> PlayerState {
         self.state
@@ -153,11 +188,102 @@ impl GStreamerPlayer {
 
         Ok(())
     }
+
+    /// Regista um monitor para os eventos do GStreamer Bus.
+    pub fn attach_bus_watch(&mut self) -> Result<(), AudioError> {
+        // Evita registar o mesmo monitor mais de uma vez.
+        if self.bus_watch.is_some() {
+            return Ok(());
+        }
+
+        let bus = self.player.bus().ok_or(AudioError::PipelineError)?;
+
+        let state = Arc::clone(&self.state);
+
+        // Identifica o elemento principal para ignorar mudanças
+        // de estado dos elementos internos do playbin.
+        let player_name = self.player.name().to_string();
+
+        let event_tx = self.event_tx.clone();
+
+        let source_id = bus
+            .add_watch_local(move |_bus, message| {
+                match message.view() {
+                    // A faixa terminou normalmente.
+                    gstreamer::MessageView::Eos(_) => {
+                        if let Ok(mut state) = state.lock() {
+                            state.playback = PlaybackState::Stopped;
+                            state.position_ms = 0;
+                        }
+
+                        let _ = event_tx.send(PlayerEvent::EndOfStream);
+
+                        println!("[Fedplay] Reprodução concluída.");
+                    }
+
+                    // Ocorreu um erro durante a reprodução.
+                    gstreamer::MessageView::Error(error) => {
+                        let message = error.error().to_string();
+                        let debug = error.debug().map(|details| details.to_string());
+
+                        eprintln!("[Fedplay] Erro GStreamer: {message}");
+
+                        if let Some(details) = &debug {
+                            eprintln!("[Fedplay] Detalhes: {details}");
+                        }
+
+                        if let Ok(mut state) = state.lock() {
+                            state.playback = PlaybackState::Stopped;
+                        }
+
+                        let _ = event_tx.send(PlayerEvent::Error { message, debug });
+                    }
+
+                    // O estado do pipeline mudou.
+                    gstreamer::MessageView::StateChanged(changed) => {
+                        let is_main_player = message
+                            .src()
+                            .map(|src| src.name().as_str() == player_name)
+                            .unwrap_or(false);
+
+                        if is_main_player {
+                            let playback = match changed.current() {
+                                gstreamer::State::Playing => PlaybackState::Playing,
+                                gstreamer::State::Paused => PlaybackState::Paused,
+                                gstreamer::State::Ready | gstreamer::State::Null => {
+                                    PlaybackState::Stopped
+                                }
+                                _ => return ControlFlow::Continue,
+                            };
+
+                            if let Ok(mut state) = state.lock() {
+                                state.playback = playback;
+                            }
+
+                            let _ = event_tx.send(PlayerEvent::StateChanged(playback));
+
+                            println!("[Fedplay] Estado alterado: {:?}", playback);
+                        }
+                    }
+
+                    _ => {}
+                }
+
+                ControlFlow::Continue
+            })
+            .map_err(|_| AudioError::PipelineError)?;
+
+        self.bus_watch = Some(source_id);
+
+        Ok(())
+    }
 }
 
 impl Drop for GStreamerPlayer {
     fn drop(&mut self) {
-        // Libertar os recursos de áudio ao destruir o leitor.
+        // Remover o monitor do Bus.
+        drop(self.bus_watch.take());
+
         let _ = self.player.set_state(GstState::Null);
     }
 }

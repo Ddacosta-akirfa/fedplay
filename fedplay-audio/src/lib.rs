@@ -5,4 +5,4 @@
 
 pub mod gstreamer_backend;
 
-pub use gstreamer_backend::GStreamerPlayer;
+pub use gstreamer_backend::{GStreamerPlayer, PlayerEvent};

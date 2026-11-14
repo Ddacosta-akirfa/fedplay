@@ -1,7 +1,7 @@
 use crate::views::{EmptyView, LibraryView, PlaylistsView, TagEditorDialog};
 use crate::widgets::{PlayerBar, Sidebar};
 
-use fedplay_audio::GStreamerPlayer;
+use fedplay_audio::{GStreamerPlayer, PlayerEvent};
 use fedplay_core::{Database, LibraryManager, Track, TrackMetadata, read_metadata};
 
 use gtk4::glib::{self, ControlFlow};
@@ -46,10 +46,69 @@ impl FedplayApp {
     pub fn build_ui(&self) {
         self.load_css();
 
+        // Ativar a monitorização dos eventos do GStreamer.
+        if let Err(error) = self.player.borrow_mut().attach_bus_watch() {
+            eprintln!("Não foi possível iniciar a monitorização do áudio: {error}");
+        }
+
+        // Ativar a monitorização dos eventos do GStreamer.
+        if let Err(error) = self.player.borrow_mut().attach_bus_watch() {
+            eprintln!("Não foi possível iniciar a monitorização do áudio: {error}");
+        }
+
         let window = self.build_main_window();
+
         let toast_overlay = adw::ToastOverlay::new();
 
         let player_bar = Rc::new(PlayerBar::new(Rc::clone(&self.player)));
+
+        // Obter o receptor dos eventos do player.
+        let event_rx = self.player.borrow_mut().take_events();
+
+        if let Some(event_rx) = event_rx {
+            let player_bar_events = Rc::clone(&player_bar);
+
+            glib::timeout_add_local(Duration::from_millis(100), move || {
+                loop {
+                    match event_rx.try_recv() {
+                        Ok(event) => match event {
+                            PlayerEvent::EndOfStream => {
+                                println!("[Fedplay UI] A faixa terminou.");
+
+                                player_bar_events
+                                    .set_playback_state(fedplay_core::PlaybackState::Stopped);
+                            }
+
+                            PlayerEvent::Error { message, debug } => {
+                                eprintln!("[Fedplay UI] Erro: {message}");
+
+                                if let Some(details) = debug {
+                                    eprintln!("[Fedplay UI] Detalhes: {details}");
+                                }
+
+                                player_bar_events
+                                    .set_playback_state(fedplay_core::PlaybackState::Stopped);
+                            }
+
+                            PlayerEvent::StateChanged(state) => {
+                                println!("[Fedplay UI] Estado de reprodução: {:?}", state);
+
+                                player_bar_events.set_playback_state(state);
+                            }
+                        },
+
+                        Err(mpsc::TryRecvError::Empty) => break,
+
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            return ControlFlow::Break;
+                        }
+                    }
+                }
+
+                ControlFlow::Continue
+            });
+        }
+
         let sidebar = Sidebar::new();
 
         let title = adw::WindowTitle::new("Todas as Músicas", "0 faixas");

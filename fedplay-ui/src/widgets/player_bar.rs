@@ -148,16 +148,20 @@ impl PlayerBar {
 
         // Lógica do Play/Pause
         let player_play = player.clone();
-        let play_btn_clone = play_button.clone();
+        // let play_btn_clone = play_button.clone();
+
         play_button.connect_clicked(move |_| {
             let state = player_play.borrow().get_state();
-            let _ = if matches!(state.playback, PlaybackState::Playing) {
-                play_btn_clone.set_icon_name("media-playback-start-symbolic");
+
+            let result = if matches!(state.playback, PlaybackState::Playing) {
                 player_play.borrow().pause()
             } else {
-                play_btn_clone.set_icon_name("media-playback-pause-symbolic");
                 player_play.borrow().play()
             };
+
+            if let Err(error) = result {
+                eprintln!("[Fedplay UI] Erro no controlo de reprodução: {error}");
+            }
         });
 
         // Lógica do Repeat
@@ -259,8 +263,8 @@ impl PlayerBar {
     pub fn set_track(&self, track: &Track) {
         self.title_label.set_text(&track.display_title());
         self.artist_label.set_text(&track.display_artist());
-        self.play_button
-            .set_icon_name("media-playback-pause-symbolic");
+        // self.play_button
+        // .set_icon_name("media-playback-pause-symbolic");
         *self.current_track.borrow_mut() = Some(track.clone());
 
         // Resetar estado de favorito ao trocar de música
@@ -322,6 +326,25 @@ impl PlayerBar {
     /// Retorna a faixa atualmente carregada
     pub fn get_current_track(&self) -> Option<Track> {
         self.current_track.borrow().clone()
+    }
+
+    /// Atualiza o botão de reprodução conforme o estado real do player.
+    pub fn set_playback_state(&self, state: PlaybackState) {
+        match state {
+            PlaybackState::Playing => {
+                self.play_button
+                    .set_icon_name("media-playback-pause-symbolic");
+
+                self.play_button.set_tooltip_text(Some("Pausar reprodução"));
+            }
+
+            PlaybackState::Paused | PlaybackState::Stopped => {
+                self.play_button
+                    .set_icon_name("media-playback-start-symbolic");
+
+                self.play_button.set_tooltip_text(Some("Reproduzir"));
+            }
+        }
     }
 
     pub fn is_shuffle_enabled(&self) -> bool {
