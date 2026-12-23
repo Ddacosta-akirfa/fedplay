@@ -1,0 +1,190 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Add track"
+msgstr "Adicionar faixa"
+
+msgid "Add audio file"
+msgstr "Adicionar ficheiro de áudio"
+
+msgid "Change cover"
+msgstr "Alterar capa"
+
+msgid "Year"
+msgstr "Ano"
+
+msgid "Appearance"
+msgstr "Aparência"
+
+msgid "Artist"
+msgstr "Artista"
+
+msgid "Unknown artist"
+msgstr "Artista desconhecido"
+
+msgid "Artists"
+msgstr "Artistas"
+
+msgid "Search title, artist, album or genre"
+msgstr "Pesquisar título, artista, álbum ou género"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Undo metadata edit"
+msgstr "Desfazer edição de metadados"
+
+msgid "Edit Metadata"
+msgstr "Editar Metadados"
+
+msgid "Edit selected track metadata"
+msgstr "Editar metadados da faixa selecionada"
+
+msgid "Dark"
+msgstr "Escuro"
+
+msgid "Delete playlist"
+msgstr "Excluir playlist"
+
+msgid "Export M3U8"
+msgstr "Exportar M3U8"
+
+msgid "Previous track"
+msgstr "Faixa anterior"
+
+msgid "Untitled track"
+msgstr "Faixa sem título"
+
+msgid "Favorite this track"
+msgstr "Favoritar esta música"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Genre"
+msgstr "Género"
+
+msgid "Import M3U8"
+msgstr "Importar M3U8"
+
+msgid "Import music folder"
+msgstr "Importar pasta de música"
+
+msgid "Track information"
+msgstr "Informações da faixa"
+
+msgid "Playlists"
+msgstr "Listas de Reprodução"
+
+msgid "Main menu"
+msgstr "Menu principal"
+
+msgid "No track selected"
+msgstr "Nenhuma faixa selecionada"
+
+msgid "New playlist"
+msgstr "Nova playlist"
+
+msgid "Track number"
+msgstr "Número da faixa"
+
+msgid "Sort music"
+msgstr "Ordenar músicas"
+
+msgid "Pause playback"
+msgstr "Pausar reprodução"
+
+msgid "Search music"
+msgstr "Pesquisar músicas"
+
+msgid "Preferences"
+msgstr "Preferências"
+
+msgid "Next track"
+msgstr "Próxima faixa"
+
+msgid "Redo metadata edit"
+msgstr "Refazer edição de metadados"
+
+msgid "Remove from favorites"
+msgstr "Remover dos favoritos"
+
+msgid "Rename"
+msgstr "Renomear"
+
+msgid "Play"
+msgstr "Reproduzir"
+
+msgid "Play/Pause"
+msgstr "Reproduzir/Pausar"
+
+msgid "Select cover"
+msgstr "Selecionar capa"
+
+msgid "Select audio file"
+msgstr "Selecionar ficheiro de áudio"
+
+msgid "Select music folder"
+msgstr "Selecionar pasta de música"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "All Music"
+msgstr "Todas as Músicas"
+
+msgid "Title"
+msgstr "Título"
+
+msgid "Back"
+msgstr "Voltar"
+
+msgid "Album"
+msgstr "Álbum"
+
+msgid "Unknown album"
+msgstr "Álbum desconhecido"
+
+msgid "Albums"
+msgstr "Álbuns"
+
+
+msgid "Your library is empty"
+msgstr "Sua biblioteca está vazia"
+
+msgid "Add music folders or MP3/M4A files to get started."
+msgstr "Adicione suas pastas de música ou arquivos MP3/M4A para começar."
+
+msgid "Add Music Folder"
+msgstr "Adicionar Pasta de Música"
+
+msgid "Or drag files here"
+msgstr "Ou arraste arquivos do Nautilus aqui"
+
+msgid "Fedplay tip"
+msgstr "Dica do Fedplay"
+
+msgid "Rename playlist"
+msgstr "Renomear playlist"
+
+msgid "Delete playlist?"
+msgstr "Excluir playlist?"
+
+msgid "Delete"
+msgstr "Excluir"
+
+msgid "Add"
+msgstr "Adicionar"
+
+msgid "Import M3U8 playlist"
+msgstr "Importar playlist M3U8"
+
+msgid "Export M3U8 playlist"
+msgstr "Exportar playlist M3U8"

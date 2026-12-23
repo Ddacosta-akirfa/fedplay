@@ -81,6 +81,37 @@ impl LibraryManager {
         Ok(tracks)
     }
 
+    /// Obtém apenas as faixas pedidas, preservando a ordem dos IDs.
+    pub(super) fn tracks_by_ids(&self, ids: &[i64]) -> Result<Vec<Track>, LibraryError> {
+        use std::collections::HashMap;
+        let mut found = HashMap::new();
+        for chunk in ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT id, path, title, artist_name, album_title, track_number, year, genre, duration_ms
+                 FROM v_tracks WHERE id IN ({placeholders})"
+            );
+            let mut statement = self.database.connection().prepare(&sql)?;
+            let rows = statement.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                let id: i64 = row.get(0)?;
+                let path: String = row.get(1)?;
+                Ok((
+                    id,
+                    Track::new(
+                        u64::try_from(id).unwrap_or_default(),
+                        path.into(),
+                        map_track_metadata(row)?,
+                    ),
+                ))
+            })?;
+            for row in rows {
+                let (id, track) = row?;
+                found.insert(id, track);
+            }
+        }
+        Ok(ids.iter().filter_map(|id| found.get(id).cloned()).collect())
+    }
+
     pub fn new(database: Database) -> Self {
         Self {
             database,
@@ -166,6 +197,69 @@ impl LibraryManager {
         Ok(summary)
     }
 
+    /// Importa ficheiros individuais e diretórios, mantendo a associação dos ficheiros existentes.
+    pub fn import_paths(&self, paths: &[&Path]) -> Result<ImportSummary, LibraryError> {
+        let mut total = ImportSummary::default();
+        for path in paths {
+            if path.is_dir() {
+                let result = self.import_directory(path)?;
+                total.tracks_found += result.tracks_found;
+                total.tracks_saved += result.tracks_saved;
+                total.tracks_added += result.tracks_added;
+                total.tracks_updated += result.tracks_updated;
+                total.tracks_unchanged += result.tracks_unchanged;
+                total.tracks_restored += result.tracks_restored;
+                total.ignored_files += result.ignored_files;
+            } else if path.is_file() && DirectoryScanner::is_audio_file(path) {
+                let connection = self.database.connection();
+                let transaction = connection.unchecked_transaction()?;
+                let path_string = path.to_string_lossy();
+                let existing: Option<Option<i64>> = transaction
+                    .query_row(
+                        "SELECT directory_id FROM tracks WHERE path = ?1",
+                        [path_string.as_ref()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let file = std::fs::metadata(path).ok();
+                let size = file
+                    .as_ref()
+                    .and_then(|m| i64::try_from(m.len()).ok())
+                    .unwrap_or(0);
+                let mtime = file
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .and_then(|d| i64::try_from(d.as_nanos()).ok())
+                    .unwrap_or(0);
+                let track = Track::new(
+                    0,
+                    path.to_path_buf(),
+                    DirectoryScanner::extract_metadata(path),
+                );
+                Self::save_track(
+                    &transaction,
+                    &track,
+                    size,
+                    mtime,
+                    existing.flatten(),
+                    current_timestamp(),
+                )?;
+                transaction.commit()?;
+                total.tracks_found += 1;
+                total.tracks_saved += 1;
+                if existing.is_some() {
+                    total.tracks_updated += 1;
+                } else {
+                    total.tracks_added += 1;
+                }
+            } else {
+                total.ignored_files += 1;
+            }
+        }
+        Ok(total)
+    }
+
     fn find_existing_file(
         transaction: &Transaction<'_>,
         file: &ScannedFile,
@@ -205,7 +299,7 @@ impl LibraryManager {
             &track,
             file.file_size,
             file.file_mtime,
-            directory_id,
+            Some(directory_id),
             now,
         )?;
 
@@ -241,7 +335,7 @@ impl LibraryManager {
         track: &Track,
         file_size: i64,
         file_mtime: i64,
-        directory_id: i64,
+        directory_id: Option<i64>,
         now: i64,
     ) -> Result<(), rusqlite::Error> {
         let metadata = &track.metadata;
@@ -359,6 +453,42 @@ impl LibraryManager {
         )?;
 
         Ok(album_id)
+    }
+
+    /// Atualiza a biblioteca após uma edição do ficheiro, preservando a pasta de origem.
+    pub fn update_track_metadata(&self, track: &Track) -> Result<(), LibraryError> {
+        let transaction = self.database.connection().unchecked_transaction()?;
+        let directory_id: Option<i64> = transaction.query_row(
+            "SELECT directory_id FROM tracks WHERE id = ?1 AND path = ?2",
+            params![track.id as i64, track.path.to_string_lossy().as_ref()],
+            |row| row.get(0),
+        )?;
+        let file = std::fs::metadata(&track.path).ok();
+        let size = file.as_ref().and_then(|m| i64::try_from(m.len()).ok());
+        let mtime = file
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_nanos()).ok());
+        Self::save_track(
+            &transaction,
+            track,
+            size.unwrap_or(0),
+            mtime.unwrap_or(0),
+            directory_id,
+            current_timestamp(),
+        )?;
+        transaction.execute(
+            "UPDATE albums SET year = ?1, updated_at = ?2
+             WHERE id = (SELECT album_id FROM tracks WHERE id = ?3)",
+            params![
+                track.metadata.year.map(i64::from),
+                current_timestamp(),
+                track.id as i64
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn database(&self) -> &Database {

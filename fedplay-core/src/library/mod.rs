@@ -1,3 +1,5 @@
+pub mod collections;
+pub use collections::Playlist;
 pub mod manager;
 pub mod scanner;
 

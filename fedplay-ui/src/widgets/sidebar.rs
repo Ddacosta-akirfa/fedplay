@@ -3,32 +3,11 @@
 use gtk4::prelude::*;
 use libadwaita as adw;
 
-/// Item de navegação da sidebar
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NavItem {
-    Music,
-    Artists,
-    Albums,
-    Playlists,
-}
-
-impl NavItem {
-    /// Converte o índice da linha do ListBox em um NavItem
-    pub fn from_index(index: i32) -> Option<Self> {
-        match index {
-            0 => Some(NavItem::Music),
-            1 => Some(NavItem::Artists),
-            2 => Some(NavItem::Albums),
-            3 => Some(NavItem::Playlists),
-            _ => None,
-        }
-    }
-}
-
 /// Sidebar do Fedplay
 pub struct Sidebar {
     pub widget: adw::ToolbarView,
     pub list_box: gtk4::ListBox,
+    pub search: gtk4::SearchEntry,
 }
 
 impl Sidebar {
@@ -46,8 +25,7 @@ impl Sidebar {
         header_box.set_margin_top(16);
         header_box.set_margin_bottom(8);
 
-        let logo_icon = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
-        logo_icon.set_pixel_size(32);
+        let logo_icon = crate::theme::logo();
 
         let logo_label = gtk4::Label::new(Some("Fedplay"));
         logo_label.add_css_class("title-2");
@@ -57,12 +35,17 @@ impl Sidebar {
         header_box.append(&logo_icon);
         header_box.append(&logo_label);
 
-        // Search entry
         let search = gtk4::SearchEntry::new();
         search.set_placeholder_text(Some("Buscar na biblioteca"));
         search.set_margin_start(12);
         search.set_margin_end(12);
-        search.set_margin_bottom(12);
+        search.set_margin_top(8);
+        search.set_margin_bottom(16);
+        let collection_label = gtk4::Label::new(Some("COLEÇÃO"));
+        collection_label.add_css_class("section-caption");
+        collection_label.set_halign(gtk4::Align::Start);
+        collection_label.set_margin_start(20);
+        collection_label.set_margin_bottom(6);
 
         // Itens de navegação (ordem define o índice: 0=Músicas, 1=Artistas, etc.)
         let nav_items = [
@@ -85,7 +68,13 @@ impl Sidebar {
             let icon = gtk4::Image::from_icon_name(icon_name);
             icon.set_pixel_size(20);
 
-            let label_widget = gtk4::Label::new(Some(label));
+            let label = match label {
+                "Músicas" => crate::i18n::tr("All Music"),
+                "Artistas" => crate::i18n::tr("Artists"),
+                "Álbuns" => crate::i18n::tr("Albums"),
+                _ => crate::i18n::tr("Playlists"),
+            };
+            let label_widget = gtk4::Label::new(Some(&label));
             label_widget.set_halign(gtk4::Align::Start);
             label_widget.set_hexpand(true);
             label_widget.add_css_class("body-medium");
@@ -102,39 +91,44 @@ impl Sidebar {
             list_box.select_row(Some(&first_row));
         }
 
-        // Status card (PipeWire Engine)
-        let status_card = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-        status_card.add_css_class("status-card");
-        status_card.set_margin_start(8);
-        status_card.set_margin_end(8);
-        status_card.set_margin_top(16);
-
-        let status_title = gtk4::Label::new(Some("PipeWire Engine"));
-        status_title.add_css_class("status-title");
-        status_title.set_halign(gtk4::Align::Start);
-
-        let status_value = gtk4::Label::new(Some("BIT-PERFECT 24/96"));
-        status_value.add_css_class("status-value");
-        status_value.set_halign(gtk4::Align::Start);
-
-        status_card.append(&status_title);
-        status_card.append(&status_value);
+        let spacer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        spacer.set_vexpand(true);
+        let status = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+        status.add_css_class("sound-panel");
+        status.set_margin_start(12);
+        status.set_margin_end(12);
+        status.set_margin_bottom(12);
+        let status_title = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let indicator = gtk4::Label::new(Some("●"));
+        indicator.add_css_class("status-dot");
+        status_title.append(&indicator);
+        status_title.append(&gtk4::Label::new(Some("Fedplay Audio")));
+        status.append(&status_title);
+        let status_subtitle = gtk4::Label::new(Some("Biblioteca local"));
+        status_subtitle.add_css_class("dim-label");
+        status_subtitle.add_css_class("caption");
+        status_subtitle.set_halign(gtk4::Align::Start);
+        status.append(&status_subtitle);
 
         // Montar layout vertical
         let content_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         content_box.append(&header_box);
         content_box.append(&search);
+        content_box.append(&collection_label);
         content_box.append(&list_box);
-        content_box.append(&status_card);
+        content_box.append(&spacer);
+        content_box.append(&status);
         content_box.set_vexpand(true);
 
         // ToolbarView
         let toolbar_view = adw::ToolbarView::new();
+        toolbar_view.add_css_class("sound-sidebar");
         toolbar_view.set_content(Some(&content_box));
 
         Self {
             widget: toolbar_view,
             list_box,
+            search,
         }
     }
 }

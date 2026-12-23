@@ -7,13 +7,17 @@ pub mod database;
 pub mod library;
 pub mod metadata;
 pub mod player;
+pub mod queue;
 pub mod track;
 
 pub use database::Database;
 pub use library::{
-    DirectoryScanner, FileScanStats, ImportSummary, LibraryError, LibraryManager, ScanStats,
-    ScannedFile, ScannerError,
+    DirectoryScanner, FileScanStats, ImportSummary, LibraryError, LibraryManager, Playlist,
+    ScanStats, ScannedFile, ScannerError,
 };
-pub use metadata::{MetadataError, read_metadata, write_metadata};
+pub use metadata::{
+    MetadataError, cached_cover, read_cover, read_metadata, write_cover, write_metadata,
+};
 pub use player::{PlaybackState, PlayerState};
+pub use queue::{PlaybackQueue, QueueAction, RepeatMode};
 pub use track::{Track, TrackMetadata};

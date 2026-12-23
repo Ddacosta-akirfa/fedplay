@@ -525,6 +525,7 @@ name = "fedplay-core"
 version = "0.1.0"
 dependencies = [
  "lofty",
+ "rand",
  "rusqlite",
  "thiserror 1.0.69",
  "tokio",
@@ -544,6 +545,7 @@ version = "0.1.0"
 dependencies = [
  "fedplay-audio",
  "fedplay-core",
+ "fedplay-dbus",
  "gtk4",
  "libadwaita",
  "lofty",

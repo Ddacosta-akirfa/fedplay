@@ -2,14 +2,19 @@
 
 use fedplay_core::Track;
 use gtk4::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// View da biblioteca de músicas
 pub struct LibraryView {
-    pub widget: gtk4::ScrolledWindow,
+    pub widget: gtk4::Box,
     list_box: gtk4::ListBox,
     tracks: Rc<RefCell<Vec<Track>>>,
+    all_tracks: Rc<RefCell<Vec<Track>>>,
+    search: gtk4::SearchEntry,
+    import_button: gtk4::Button,
+    count_label: gtk4::Label,
+    render_generation: Rc<Cell<u64>>,
 }
 
 impl LibraryView {
@@ -21,7 +26,7 @@ impl LibraryView {
         scrolled.add_css_class("view-surface");
 
         let list_box = gtk4::ListBox::new();
-        list_box.add_css_class("boxed-list");
+        list_box.add_css_class("sound-list");
         list_box.set_margin_start(16);
         list_box.set_margin_end(16);
         list_box.set_margin_top(16);
@@ -30,142 +35,83 @@ impl LibraryView {
 
         let tracks = Rc::new(RefCell::new(Vec::new()));
 
-        // Faixas de exemplo (mock data)
-        let mock_tracks = [
-            (
-                "Midnight City",
-                "M83 • Hurry Up, We're Dreaming",
-                "4:04",
-                Some("FLAC"),
-            ),
-            ("Resonance", "HOME • Odyssey", "3:32", None),
-            (
-                "Dayvan Cowboy",
-                "Boards of Canada • The Campfire Headphase",
-                "5:00",
-                None,
-            ),
-            (
-                "Instant Crush",
-                "Daft Punk ft. Julian Casablancas • RAM",
-                "5:37",
-                Some("Hi-Res"),
-            ),
-            (
-                "An Ending (Ascent)",
-                "Brian Eno • Apollo: Atmospheres",
-                "4:26",
-                None,
-            ),
-            ("Windowlicker", "Aphex Twin • Windowlicker EP", "6:07", None),
-        ];
+        let search = gtk4::SearchEntry::new();
+        search.set_placeholder_text(Some(&crate::i18n::tr(
+            "Search title, artist, album or genre",
+        )));
+        search.set_visible(false);
+        search.set_margin_start(16);
+        search.set_margin_end(16);
+        search.set_margin_top(8);
 
-        for (i, (title, artist, duration, badge)) in mock_tracks.iter().enumerate() {
-            let track = Track::new(
-                i as u64 + 1,
-                std::path::PathBuf::new(), // Placeholder
-                fedplay_core::TrackMetadata {
-                    title: Some(title.to_string()),
-                    artist: Some(artist.split(" • ").next().unwrap_or("").to_string()),
-                    album: Some(artist.split(" • ").nth(1).unwrap_or("").to_string()),
-                    ..Default::default()
-                },
+        let all_tracks = Rc::new(RefCell::new(Vec::<Track>::new()));
+        let visible_tracks = Rc::clone(&tracks);
+        let all_for_search = Rc::clone(&all_tracks);
+        let list_for_search = list_box.clone();
+        let render_generation = Rc::new(Cell::new(0));
+        let generation_for_search = Rc::clone(&render_generation);
+        search.connect_search_changed(move |entry| {
+            let query = entry.text().trim().to_lowercase();
+            let filtered: Vec<Track> = all_for_search
+                .borrow()
+                .iter()
+                .filter(|track| matches_search(track, &query))
+                .cloned()
+                .collect();
+            render_tracks(
+                &list_for_search,
+                &visible_tracks,
+                &generation_for_search,
+                filtered,
             );
-            tracks.borrow_mut().push(track);
+        });
 
-            let row = gtk4::ListBoxRow::new();
-            row.add_css_class("track-row");
-
-            let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-            row_box.set_margin_start(12);
-            row_box.set_margin_end(12);
-            row_box.set_margin_top(8);
-            row_box.set_margin_bottom(8);
-
-            // Capa
-            let cover = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
-            cover.set_pixel_size(48);
-            cover.add_css_class("cover");
-
-            // Texto
-            let text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-            text_box.set_vexpand(true);
-            text_box.set_valign(gtk4::Align::Center);
-
-            let title_label = gtk4::Label::new(Some(title));
-            title_label.add_css_class("track-title");
-            title_label.set_halign(gtk4::Align::Start);
-            title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-
-            let artist_label = gtk4::Label::new(Some(artist));
-            artist_label.add_css_class("track-artist");
-            artist_label.set_halign(gtk4::Align::Start);
-            artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-
-            text_box.append(&title_label);
-            text_box.append(&artist_label);
-
-            // Lado direito
-            let right_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-            right_box.set_valign(gtk4::Align::Center);
-
-            if let Some(badge_text) = badge {
-                let badge_label = gtk4::Label::new(Some(badge_text));
-                badge_label.add_css_class("badge");
-                if *badge_text == "Hi-Res" {
-                    badge_label.add_css_class("badge-hires");
-                }
-                right_box.append(&badge_label);
-            }
-
-            let duration_label = gtk4::Label::new(Some(duration));
-            duration_label.add_css_class("numeric-mono");
-            right_box.append(&duration_label);
-
-            let menu_button = gtk4::MenuButton::new();
-            menu_button.set_icon_name("view-more-symbolic");
-            menu_button.add_css_class("flat");
-            right_box.append(&menu_button);
-
-            row_box.append(&cover);
-            row_box.append(&text_box);
-            row_box.append(&right_box);
-
-            row.set_child(Some(&row_box));
-            list_box.append(&row);
-        }
-
-        // Storage card
-        let storage_card = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-        storage_card.add_css_class("storage-card");
-        storage_card.set_margin_start(16);
-        storage_card.set_margin_end(16);
-        storage_card.set_margin_bottom(16);
-
-        let storage_title = gtk4::Label::new(Some("Armazenamento Local"));
-        storage_title.add_css_class("title-4");
-        storage_title.set_halign(gtk4::Align::Start);
-
-        let storage_info = gtk4::Label::new(Some("~/Música • 14.8 GB Lossless"));
-        storage_info.add_css_class("dim-label");
-        storage_info.set_halign(gtk4::Align::Start);
-
-        let rescan_button = gtk4::Button::with_label("Reescanear");
-        rescan_button.add_css_class("flat");
-        rescan_button.set_halign(gtk4::Align::Start);
-
-        storage_card.append(&storage_title);
-        storage_card.append(&storage_info);
-        storage_card.append(&rescan_button);
-
-        let content_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        content_box.append(&list_box);
-        content_box.append(&storage_card);
-
-        scrolled.set_child(Some(&content_box));
+        let body = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        body.set_margin_start(4);
+        body.set_margin_end(4);
+        let status = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        status.set_margin_start(16);
+        status.set_margin_top(8);
+        status.append(&gtk4::Image::from_icon_name("audio-volume-high-symbolic"));
+        let status_label = gtk4::Label::new(Some("Biblioteca local"));
+        status_label.add_css_class("section-caption");
+        status.append(&status_label);
+        body.append(&status);
+        body.append(&list_box);
+        let panel = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        panel.add_css_class("sound-panel");
+        panel.set_margin_start(16);
+        panel.set_margin_end(16);
+        panel.set_margin_bottom(16);
+        panel.append(&gtk4::Image::from_icon_name("drive-harddisk-symbolic"));
+        let storage = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        storage.set_hexpand(true);
+        let label = gtk4::Label::new(Some("Armazenamento local"));
+        label.set_halign(gtk4::Align::Start);
+        label.add_css_class("track-title");
+        let count_label = gtk4::Label::new(None);
+        count_label.set_halign(gtk4::Align::Start);
+        count_label.add_css_class("dim-label");
+        count_label.add_css_class("caption");
+        storage.append(&label);
+        storage.append(&count_label);
+        panel.append(&storage);
+        let import_button = gtk4::Button::with_label("Importar pasta");
+        import_button.add_css_class("pill");
+        panel.append(&import_button);
+        body.append(&panel);
+        scrolled.set_child(Some(&body));
+        let widget = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        widget.append(&search);
+        widget.append(&scrolled);
 
         Self {
-            widget: scrolled,
+            widget,
+            all_tracks,
+            search,
+            import_button,
+            count_label,
+            render_generation,
             list_box,
             tracks,
         }
@@ -181,9 +127,7 @@ impl LibraryView {
         row_box.set_margin_top(8);
         row_box.set_margin_bottom(8);
 
-        let cover = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
-        cover.set_pixel_size(48);
-        cover.add_css_class("cover");
+        let cover = super::collection_view::cover_for(Some(track), 40, false);
 
         let text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         text_box.set_vexpand(true);
@@ -235,11 +179,39 @@ impl LibraryView {
 
         let duration_label = gtk4::Label::new(Some(&duration));
         duration_label.add_css_class("numeric-mono");
+        let format = track
+            .path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_uppercase();
+        if !format.is_empty() {
+            let badge = gtk4::Label::new(Some(&format));
+            badge.add_css_class("format-badge");
+            right_box.append(&badge);
+        }
         right_box.append(&duration_label);
 
         let menu_button = gtk4::MenuButton::new();
         menu_button.set_icon_name("view-more-symbolic");
         menu_button.add_css_class("flat");
+        let popover = gtk4::Popover::new();
+        let edit = gtk4::Button::with_label(&crate::i18n::tr("Edit Metadata"));
+        edit.add_css_class("flat");
+        let selected_row = row.clone();
+        let close = popover.clone();
+        edit.connect_clicked(move |_| {
+            if let Some(list) = selected_row
+                .parent()
+                .and_then(|p| p.downcast::<gtk4::ListBox>().ok())
+            {
+                list.select_row(Some(&selected_row));
+                let _ = selected_row.activate_action("win.edit-tags", None);
+            }
+            close.popdown();
+        });
+        popover.set_child(Some(&edit));
+        menu_button.set_popover(Some(&popover));
         right_box.append(&menu_button);
 
         row_box.append(&cover);
@@ -276,19 +248,130 @@ impl LibraryView {
         None
     }
 
-    pub fn set_tracks(&self, new_tracks: Vec<Track>) {
-        // Remover todas as linhas atuais.
-        while let Some(row) = self.list_box.row_at_index(0) {
-            self.list_box.remove(&row);
-        }
+    pub fn sort_by(&self, field: u8) {
+        let mut tracks = self.all_tracks.borrow().clone();
+        tracks.sort_by_key(|track| match field {
+            1 => (
+                track.display_artist().to_lowercase(),
+                track.display_title().to_lowercase(),
+            ),
+            2 => (
+                track
+                    .metadata
+                    .album
+                    .clone()
+                    .unwrap_or_default()
+                    .to_lowercase(),
+                track.display_title().to_lowercase(),
+            ),
+            _ => (track.display_title().to_lowercase(), String::new()),
+        });
+        self.set_tracks(tracks);
+    }
 
-        // Atualizar os dados internos.
-        *self.tracks.borrow_mut() = new_tracks;
+    pub fn connect_import(&self, callback: impl Fn() + 'static) {
+        self.import_button.connect_clicked(move |_| callback());
+    }
 
-        // Reconstruir a lista.
-        for track in self.tracks.borrow().iter() {
-            let row = Self::build_track_row(track);
-            self.list_box.append(&row);
+    pub fn set_query(&self, query: &str) {
+        self.search.set_visible(true);
+        self.search.set_text(query);
+    }
+
+    pub fn show_search(&self, visible: bool) {
+        self.search.set_visible(visible);
+        if visible {
+            self.search.grab_focus();
+        } else {
+            self.search.set_text("");
         }
     }
+
+    pub fn tracks_snapshot(&self) -> Vec<Track> {
+        self.all_tracks.borrow().clone()
+    }
+
+    pub fn set_tracks(&self, new_tracks: Vec<Track>) {
+        if *self.all_tracks.borrow() == new_tracks {
+            return;
+        }
+        self.count_label
+            .set_text(&format!("{} faixas na coleção", new_tracks.len()));
+        *self.all_tracks.borrow_mut() = new_tracks;
+        let query = self.search.text().trim().to_lowercase();
+        let filtered = self
+            .all_tracks
+            .borrow()
+            .iter()
+            .filter(|track| matches_search(track, &query))
+            .cloned()
+            .collect();
+        render_tracks(
+            &self.list_box,
+            &self.tracks,
+            &self.render_generation,
+            filtered,
+        );
+    }
+}
+
+fn matches_search(track: &Track, query: &str) -> bool {
+    query.is_empty()
+        || [
+            track.metadata.title.as_deref(),
+            track.metadata.artist.as_deref(),
+            track.metadata.album.as_deref(),
+            track.metadata.genre.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| value.to_lowercase().contains(query))
+}
+
+fn render_tracks(
+    list: &gtk4::ListBox,
+    tracks: &Rc<RefCell<Vec<Track>>>,
+    generation: &Rc<Cell<u64>>,
+    new_tracks: Vec<Track>,
+) {
+    let current = generation.get().wrapping_add(1);
+    generation.set(current);
+    *tracks.borrow_mut() = new_tracks;
+    let list = list.clone();
+    let tracks = Rc::clone(tracks);
+    let generation = Rc::clone(generation);
+    list.set_sensitive(false);
+    let mut clearing = true;
+    let mut next = 0;
+    gtk4::glib::idle_add_local(move || {
+        if generation.get() != current {
+            return gtk4::glib::ControlFlow::Break;
+        }
+        // Remove e adiciona um número limitado de linhas por ciclo GTK.
+        if clearing {
+            for _ in 0..64 {
+                if let Some(row) = list.row_at_index(0) {
+                    list.remove(&row);
+                } else {
+                    clearing = false;
+                    break;
+                }
+            }
+            if clearing {
+                return gtk4::glib::ControlFlow::Continue;
+            }
+        }
+        let tracks = tracks.borrow();
+        let end = (next + 32).min(tracks.len());
+        for track in &tracks[next..end] {
+            list.append(&LibraryView::build_track_row(track));
+        }
+        next = end;
+        if next == tracks.len() {
+            list.set_sensitive(true);
+            gtk4::glib::ControlFlow::Break
+        } else {
+            gtk4::glib::ControlFlow::Continue
+        }
+    });
 }

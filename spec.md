@@ -106,6 +106,7 @@ O **Fedplay** é um reprodutor de áudio nativo para o ecossistema Fedora Linux,
 - `Ctrl+F`: Buscar
 - `Ctrl+E`: Editar metadados da faixa selecionada
 - `Ctrl+,`: Abrir preferências
+- `R`: Alternar entre os modos de repetição
 
 ---
 

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 /// Metadados de uma faixa de áudio
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackMetadata {
     pub title: Option<String>,
     pub artist: Option<String>,
@@ -15,7 +15,7 @@ pub struct TrackMetadata {
 }
 
 /// Representação de uma faixa de áudio
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Track {
     pub id: u64,
     pub path: PathBuf,

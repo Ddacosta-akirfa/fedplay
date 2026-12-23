@@ -36,3 +36,6 @@ repo/
 
 # Documentação gerada
 /doc/
+# Dependências geradas para Flatpak
+/packaging/vendor/
+/packaging/cargo-config.toml

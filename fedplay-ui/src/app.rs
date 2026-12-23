@@ -2,7 +2,9 @@ use crate::views::{EmptyView, LibraryView, PlaylistsView, TagEditorDialog};
 use crate::widgets::{PlayerBar, Sidebar};
 
 use fedplay_audio::{GStreamerPlayer, PlayerEvent};
-use fedplay_core::{Database, LibraryManager, PlaybackState, Track, TrackMetadata, read_metadata};
+use fedplay_core::{
+    Database, LibraryManager, PlaybackQueue, PlaybackState, QueueAction, Track, read_metadata,
+};
 
 use gtk4::glib::{self, ControlFlow};
 use gtk4::prelude::*;
@@ -11,7 +13,6 @@ use libadwaita::prelude::*;
 
 use std::cell::RefCell;
 use std::fs;
-use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
@@ -22,6 +23,7 @@ pub struct FedplayApp {
     app: adw::Application,
     player: Rc<RefCell<GStreamerPlayer>>,
     library: Arc<Mutex<LibraryManager>>,
+    playback_queue: Rc<RefCell<PlaybackQueue>>,
 }
 
 impl FedplayApp {
@@ -40,6 +42,7 @@ impl FedplayApp {
             app: app.clone(),
             player: Rc::new(RefCell::new(player)),
             library: Arc::new(Mutex::new(library)),
+            playback_queue: Rc::new(RefCell::new(PlaybackQueue::new())),
         })
     }
 
@@ -57,11 +60,16 @@ impl FedplayApp {
 
         let player_bar = Rc::new(PlayerBar::new(Rc::clone(&self.player)));
 
+        self.setup_shortcuts(&window, &player_bar);
+
         // Obter o receptor dos eventos do player.
         let event_rx = self.player.borrow_mut().take_events();
 
         if let Some(event_rx) = event_rx {
             let player_bar_events = Rc::clone(&player_bar);
+
+            let queue_events = Rc::clone(&self.playback_queue);
+            let player_events = Rc::clone(&self.player);
 
             glib::timeout_add_local(Duration::from_millis(100), move || {
                 loop {
@@ -70,8 +78,87 @@ impl FedplayApp {
                             PlayerEvent::EndOfStream => {
                                 println!("[Fedplay UI] A faixa terminou.");
 
-                                player_bar_events.set_playback_state(PlaybackState::Stopped);
-                                player_bar_events.update_progress(0, 0);
+                                let (action, next_track) = {
+                                    let mut queue = queue_events.borrow_mut();
+
+                                    let action = queue.on_track_finished();
+                                    let track = queue.current().cloned();
+
+                                    (action, track)
+                                };
+
+                                match action {
+                                    QueueAction::PlayNext => {
+                                        if let Some(track) = next_track {
+                                            let mut player = player_events.borrow_mut();
+
+                                            match player.load(&track) {
+                                                Ok(()) => match player.play() {
+                                                    Ok(()) => {
+                                                        println!(
+                                                            "[Fedplay UI] A reproduzir: {}",
+                                                            track.display_title()
+                                                        );
+
+                                                        player_bar_events.set_track(&track);
+                                                        player_bar_events.set_playback_state(
+                                                            PlaybackState::Playing,
+                                                        );
+                                                    }
+                                                    Err(error) => {
+                                                        eprintln!(
+                                                            "[Fedplay UI] Não foi possível reproduzir a próxima faixa: {error}"
+                                                        );
+
+                                                        player_bar_events.set_playback_state(
+                                                            PlaybackState::Stopped,
+                                                        );
+                                                        player_bar_events.update_progress(0, 0);
+                                                    }
+                                                },
+                                                Err(error) => {
+                                                    eprintln!(
+                                                        "[Fedplay UI] Não foi possível carregar a próxima faixa: {error}"
+                                                    );
+
+                                                    player_bar_events
+                                                        .set_playback_state(PlaybackState::Stopped);
+                                                    player_bar_events.update_progress(0, 0);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    QueueAction::ReplayCurrent => {
+                                        let player = player_events.borrow_mut();
+                                        //  let mut player = player_events.borrow_mut();
+
+                                        if player.seek(0).is_ok() && player.play().is_ok() {
+                                            println!("[Fedplay UI] A repetir a faixa actual.");
+
+                                            player_bar_events
+                                                .set_playback_state(PlaybackState::Playing);
+                                        } else {
+                                            eprintln!(
+                                                "[Fedplay UI] Não foi possível repetir a faixa."
+                                            );
+
+                                            player_bar_events
+                                                .set_playback_state(PlaybackState::Stopped);
+                                            player_bar_events.update_progress(0, 0);
+                                        }
+                                    }
+
+                                    QueueAction::Finished => {
+                                        println!("[Fedplay UI] Fim da fila de reprodução.");
+
+                                        let _ = player_events.borrow_mut().stop();
+
+                                        player_bar_events
+                                            .set_playback_state(PlaybackState::Stopped);
+                                        player_bar_events.update_progress(0, 0);
+                                    }
+                                }
                             }
 
                             PlayerEvent::Error { message, debug } => {
@@ -104,26 +191,96 @@ impl FedplayApp {
             });
         }
 
-        // Sincronizar periodicamente o progresso da reprodução.
-        let player_progress = Rc::clone(&self.player);
-        let player_bar_progress = Rc::clone(&player_bar);
-
+        let mpris = fedplay_dbus::Service::start();
+        let mpris_player = Rc::clone(&self.player);
+        let mpris_bar = Rc::clone(&player_bar);
+        let mut last_progress = (u64::MAX, u64::MAX);
         glib::timeout_add_local(Duration::from_millis(250), move || {
-            let player = player_progress.borrow();
+            use fedplay_dbus::Command;
+            while let Ok(command) = mpris.commands.try_recv() {
+                match command {
+                    Command::Next => mpris_bar.next(),
+                    Command::Previous => mpris_bar.previous(),
+                    Command::Play => {
+                        if mpris_player.borrow().get_state().playback != PlaybackState::Playing {
+                            mpris_bar.toggle_playback();
+                        }
+                    }
+                    Command::Pause => {
+                        if mpris_player.borrow().get_state().playback == PlaybackState::Playing {
+                            mpris_bar.toggle_playback();
+                        }
+                    }
+                    Command::PlayPause => mpris_bar.toggle_playback(),
+                    Command::Stop => {
+                        let _ = mpris_player.borrow().stop();
+                    }
+                    Command::Seek(offset) => {
+                        let player = mpris_player.borrow();
+                        let position = player.get_position().unwrap_or(0) as i64;
+                        let target = position.saturating_add(offset / 1000).max(0) as u64;
+                        let _ = player.seek(target);
+                    }
+                    Command::OpenUri(uri) => {
+                        let file = gtk4::gio::File::for_uri(&uri);
+                        if let Some(path) = file.path() {
+                            let player = Rc::clone(&mpris_player);
+                            let bar = Rc::clone(&mpris_bar);
+                            crate::background::run(
+                                move || {
+                                    if !path.is_file() {
+                                        return Err(
+                                            "O caminho selecionado não corresponde a um ficheiro."
+                                                .to_string(),
+                                        );
+                                    }
+                                    let mut metadata = read_metadata(&path).unwrap_or_default();
+                                    if metadata.title.is_none() {
+                                        metadata.title = path
+                                            .file_stem()
+                                            .and_then(|name| name.to_str())
+                                            .map(str::to_string);
+                                    }
+                                    Ok(Track::new(0, path, metadata))
+                                },
+                                move |result| {
+                                    let result =
+                                        result.and_then(|track| load_track(&player, &bar, track));
+                                    if let Err(error) = result {
+                                        eprintln!("Erro ao abrir faixa: {error}");
+                                    }
+                                },
+                            );
+                        }
+                    }
+                    Command::SetPosition(position) => {
+                        if position >= 0 {
+                            let _ = mpris_player.borrow().seek(position as u64 / 1000);
+                        }
+                    }
+                }
+            }
+            let player = mpris_player.borrow();
             let state = player.get_state();
-
-            if state.playback == PlaybackState::Stopped {
-                player_bar_progress.update_progress(0, 0);
-                return ControlFlow::Continue;
+            let (position, duration) = if state.playback == PlaybackState::Stopped {
+                (0, 0)
+            } else {
+                (
+                    player.get_position().unwrap_or(state.position_ms),
+                    player.get_duration().unwrap_or(state.duration_ms),
+                )
+            };
+            if last_progress != (position, duration) {
+                mpris_bar.update_progress(position, duration);
+                last_progress = (position, duration);
             }
-
-            let position = player.get_position();
-            let duration = player.get_duration();
-
-            if let (Some(position), Some(duration)) = (position, duration) {
-                player_bar_progress.update_progress(position, duration);
-            }
-
+            let track = mpris_bar.get_current_track();
+            mpris.update(fedplay_dbus::Snapshot::new(
+                state.playback,
+                track.as_ref(),
+                position,
+                duration,
+            ));
             ControlFlow::Continue
         });
 
@@ -133,58 +290,41 @@ impl FedplayApp {
 
         // Cabeçalho com título dinâmico.
         let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&title));
+        header.set_show_title(false);
 
-        let content_stack =
-            self.build_content_stack(&player_bar, &window, &toast_overlay, &title, &header);
+        let content_stack = self.build_content_stack(
+            &player_bar,
+            &window,
+            &toast_overlay,
+            &title,
+            &header,
+            &sidebar,
+        );
 
         // Configurar os botões do cabeçalho.
-        self.setup_add_button(&header, &player_bar);
-        self.setup_edit_button(&header, &window, &player_bar, &toast_overlay);
         self.setup_header_actions(&header);
 
         // Área de conteúdo.
         let content_toolbar = adw::ToolbarView::new();
         content_toolbar.add_top_bar(&header);
-        content_toolbar.set_content(Some(&content_stack));
-
-        // Navegação da sidebar e atualização do título.
-        let content_stack_clone = content_stack.clone();
-        let title_clone = title.clone();
-
-        sidebar.list_box.connect_row_selected(move |_, row| {
-            if let Some(row) = row {
-                match row.index() {
-                    0 => {
-                        content_stack_clone.set_visible_child_name("library");
-                        title_clone.set_title("Todas as Músicas");
-                        title_clone.set_subtitle("148 faixas");
-                    }
-                    1 => {
-                        content_stack_clone.set_visible_child_name("library");
-                        title_clone.set_title("Artistas");
-                        title_clone.set_subtitle("42 artistas");
-                    }
-                    2 => {
-                        content_stack_clone.set_visible_child_name("library");
-                        title_clone.set_title("Álbuns");
-                        title_clone.set_subtitle("28 álbuns");
-                    }
-                    3 => {
-                        content_stack_clone.set_visible_child_name("playlists");
-                        title_clone.set_title("Listas de Reprodução");
-                        title_clone.set_subtitle("8 listas salvas");
-                    }
-                    _ => {}
-                }
-            }
-        });
+        let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let heading = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        heading.add_css_class("content-heading");
+        title.set_halign(gtk4::Align::Start);
+        heading.append(&title);
+        content.append(&heading);
+        content.append(&content_stack);
+        content_toolbar.set_content(Some(&content));
 
         // Navegação principal.
         let split_view = self.build_split_view(&sidebar, &content_toolbar);
+        split_view.set_vexpand(true);
 
-        // Layout principal.
+        // O conteúdo ocupa o espaço disponível e o leitor permanece no rodapé.
         let main_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        main_box.set_vexpand(true);
+        player_bar.widget.set_vexpand(false);
+        player_bar.widget.set_valign(gtk4::Align::Fill);
         main_box.append(&split_view);
         main_box.append(&player_bar.widget);
 
@@ -202,11 +342,12 @@ impl FedplayApp {
         let window = adw::ApplicationWindow::builder()
             .application(&self.app)
             .title("FedPlay")
-            .default_width(1200)
-            .default_height(800)
+            .default_width(1440)
+            .default_height(900)
             .build();
 
         window.add_css_class("fedplay-window");
+        crate::theme::attach(&window);
 
         window
     }
@@ -215,34 +356,46 @@ impl FedplayApp {
     // Cabeçalho
     // --------------------------------------------------
 
-    fn configure_header(&self, header: &adw::HeaderBar) {
-        let title = adw::WindowTitle::new("Todas as músicas", "Biblioteca de músicas do FedPlay");
-
-        header.set_title_widget(Some(&title));
+    fn setup_shortcuts(&self, window: &adw::ApplicationWindow, bar: &Rc<PlayerBar>) {
+        for (name, accelerator) in [
+            ("toggle-play", "space"),
+            ("next-track", "<Control>Right"),
+            ("previous-track", "<Control>Left"),
+            ("cycle-repeat", "r"),
+        ] {
+            let action = gtk4::gio::SimpleAction::new(name, None);
+            let bar = Rc::clone(bar);
+            action.connect_activate(move |_, _| match name {
+                "toggle-play" => bar.toggle_playback(),
+                "next-track" => bar.next(),
+                "previous-track" => bar.previous(),
+                _ => bar.cycle_repeat(),
+            });
+            window.add_action(&action);
+            self.app
+                .set_accels_for_action(&format!("win.{name}"), &[accelerator]);
+        }
+        let preferences = gtk4::gio::SimpleAction::new("preferences", None);
+        let parent = window.clone();
+        preferences.connect_activate(move |_, _| show_preferences(&parent));
+        window.add_action(&preferences);
+        self.app
+            .set_accels_for_action("win.preferences", &["<Control>comma"]);
     }
 
     fn setup_header_actions(&self, header: &adw::HeaderBar) {
-        // Ordenação.
-        let sort_button = gtk4::MenuButton::new();
-        sort_button.set_icon_name("view-sort-ascending-symbolic");
-        sort_button.set_tooltip_text(Some("Ordenar músicas"));
-        sort_button.add_css_class("flat");
-
-        header.pack_start(&sort_button);
-
-        // Pesquisa.
-        let search_button = gtk4::ToggleButton::new();
-        search_button.set_icon_name("system-search-symbolic");
-        search_button.set_tooltip_text(Some("Pesquisar músicas"));
-        search_button.add_css_class("flat");
-
-        header.pack_end(&search_button);
-
         // Menu principal.
         let menu_button = gtk4::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
-        menu_button.set_tooltip_text(Some("Menu principal"));
+        menu_button.set_tooltip_text(Some(&crate::i18n::tr("Main menu")));
         menu_button.add_css_class("flat");
+
+        let menu = gtk4::gio::Menu::new();
+        menu.append(
+            Some(&crate::i18n::tr("Preferences")),
+            Some("win.preferences"),
+        );
+        menu_button.set_menu_model(Some(&menu));
 
         header.pack_end(&menu_button);
     }
@@ -258,6 +411,7 @@ impl FedplayApp {
         toast_overlay: &adw::ToastOverlay,
         title: &adw::WindowTitle,
         header: &adw::HeaderBar,
+        sidebar: &Sidebar,
     ) -> gtk4::Stack {
         let stack = gtk4::Stack::new();
 
@@ -270,7 +424,82 @@ impl FedplayApp {
         stack.set_vexpand(true);
         stack.set_hexpand(true);
 
+        self.setup_add_button(
+            header,
+            window,
+            Rc::clone(&library_view),
+            &stack,
+            toast_overlay,
+            title,
+        );
+        self.setup_edit_button(
+            header,
+            window,
+            player_bar,
+            toast_overlay,
+            Rc::clone(&library_view),
+        );
+        let artists_view = crate::views::collection_view::CollectionView::new(
+            crate::views::collection_view::Mode::Artists,
+        );
+        let albums_view = crate::views::collection_view::CollectionView::new(
+            crate::views::collection_view::Mode::Albums,
+        );
         let playlists_view = PlaylistsView::new();
+
+        let playlist_player = Rc::clone(&self.player);
+        let playlist_bar = Rc::clone(player_bar);
+        let playlist_queue = Rc::clone(&self.playback_queue);
+        let play_collection = Rc::new(move |track: Track, tracks: Vec<Track>| {
+            {
+                let mut queue = playlist_queue.borrow_mut();
+                queue.replace_tracks(tracks);
+                if let Some(index) = queue.tracks().iter().position(|t| t.id == track.id) {
+                    queue.set_current(index);
+                }
+            }
+            let mut player = playlist_player.borrow_mut();
+            if player.load(&track).is_ok() && player.play().is_ok() {
+                playlist_bar.set_track(&track);
+            }
+        });
+        let play = Rc::clone(&play_collection);
+        playlists_view.connect_track_activated(move |track, tracks| play(track, tracks));
+        let play = Rc::clone(&play_collection);
+        artists_view.connect_play(move |track, tracks| play(track, tracks));
+        let play = Rc::clone(&play_collection);
+        albums_view.connect_play(move |track, tracks| play(track, tracks));
+        let refresh_playlists = playlists_view.clone();
+        stack.connect_visible_child_name_notify(move |stack| {
+            if stack.visible_child_name().as_deref() == Some("playlists") {
+                refresh_playlists.refresh();
+            }
+        });
+        let search_button = gtk4::ToggleButton::new();
+        search_button.set_icon_name("system-search-symbolic");
+        search_button.set_tooltip_text(Some(&crate::i18n::tr("Search music")));
+        search_button.add_css_class("flat");
+        let search_view = Rc::clone(&library_view);
+        let search_stack = stack.clone();
+        search_button.connect_toggled(move |button| {
+            if button.is_active() {
+                search_stack.set_visible_child_name("library");
+            }
+            search_view.show_search(button.is_active());
+        });
+        header.pack_end(&search_button);
+        let search_action = gtk4::gio::SimpleAction::new("search", None);
+        let search_button_action = search_button.clone();
+        let search_focus = Rc::clone(&library_view);
+        let search_stack = stack.clone();
+        search_action.connect_activate(move |_, _| {
+            search_stack.set_visible_child_name("library");
+            search_button_action.set_active(true);
+            search_focus.show_search(true);
+        });
+        window.add_action(&search_action);
+        self.app
+            .set_accels_for_action("win.search", &["<Control>f"]);
 
         // Seleção de uma pasta de música.
         let parent_window = window.clone();
@@ -281,10 +510,14 @@ impl FedplayApp {
         let title_for_empty = title.clone();
         let toast_for_empty = toast_overlay.clone();
 
+        let playback_queue_empty = Rc::clone(&self.playback_queue);
+        let playback_queue_button = Rc::clone(&self.playback_queue);
+
         empty_view.connect_add_folder(move || {
             open_folder_import_dialog(
                 parent_window.clone(),
                 Arc::clone(&library),
+                Rc::clone(&playback_queue_empty),
                 toast_for_empty.clone(),
                 Rc::clone(&library_view_for_empty),
                 stack_for_empty.clone(),
@@ -292,6 +525,95 @@ impl FedplayApp {
             );
         });
 
+        let navigation = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+        navigation.add_css_class("linked");
+        for (icon, offset) in [("go-previous-symbolic", -1), ("go-next-symbolic", 1)] {
+            let button = gtk4::Button::from_icon_name(icon);
+            let list = sidebar.list_box.clone();
+            button.connect_clicked(move |_| {
+                let index = list.selected_row().map_or(0, |row| row.index());
+                if let Some(row) = list.row_at_index(index + offset) {
+                    list.select_row(Some(&row));
+                }
+            });
+            navigation.append(&button);
+        }
+        header.pack_start(&navigation);
+
+        let parent = window.clone();
+        let library = Arc::clone(&self.library);
+        let queue = Rc::clone(&self.playback_queue);
+        let toast = toast_overlay.clone();
+        let view = Rc::clone(&library_view);
+        let target = stack.clone();
+        let heading = title.clone();
+        library_view.connect_import(move || {
+            open_folder_import_dialog(
+                parent.clone(),
+                Arc::clone(&library),
+                Rc::clone(&queue),
+                toast.clone(),
+                Rc::clone(&view),
+                target.clone(),
+                heading.clone(),
+            );
+        });
+
+        let sort_button = gtk4::MenuButton::new();
+        sort_button.set_icon_name("view-sort-ascending-symbolic");
+        sort_button.set_tooltip_text(Some(&crate::i18n::tr("Sort music")));
+        let sort_menu = gtk4::gio::Menu::new();
+        for (name, label, field) in [
+            ("sort-title", "Title", 0u8),
+            ("sort-artist", "Artist", 1),
+            ("sort-album", "Album", 2),
+        ] {
+            let action = gtk4::gio::SimpleAction::new(name, None);
+            let view = Rc::clone(&library_view);
+            let target = stack.clone();
+            action.connect_activate(move |_, _| {
+                view.sort_by(field);
+                target.set_visible_child_name("library");
+            });
+            window.add_action(&action);
+            sort_menu.append(Some(&crate::i18n::tr(label)), Some(&format!("win.{name}")));
+        }
+        sort_button.set_menu_model(Some(&sort_menu));
+        header.pack_end(&sort_button);
+
+        let drop_target = gtk4::DropTarget::new(
+            gtk4::gdk::FileList::static_type(),
+            gtk4::gdk::DragAction::COPY,
+        );
+        let drop_library = Arc::clone(&self.library);
+        let drop_queue = Rc::clone(&self.playback_queue);
+        let drop_toast = toast_overlay.clone();
+        let drop_view = Rc::clone(&library_view);
+        let drop_stack = stack.clone();
+        let drop_title = title.clone();
+        drop_target.connect_drop(move |_, value, _, _| {
+            let Ok(files) = value.get::<gtk4::gdk::FileList>() else {
+                return false;
+            };
+            let paths: Vec<PathBuf> = files.files().into_iter().filter_map(|f| f.path()).collect();
+            if paths.is_empty() {
+                return false;
+            }
+            start_directory_import(
+                Arc::clone(&drop_library),
+                Rc::clone(&drop_queue),
+                paths,
+                drop_toast.clone(),
+                Rc::clone(&drop_view),
+                drop_stack.clone(),
+                drop_title.clone(),
+            );
+            true
+        });
+        stack.add_controller(drop_target);
+
+        stack.add_named(&artists_view.widget, Some("artists"));
+        stack.add_named(&albums_view.widget, Some("albums"));
         stack.add_named(&library_view.widget, Some("library"));
         stack.add_named(&empty_view.widget, Some("empty"));
         stack.add_named(&playlists_view.widget, Some("playlists"));
@@ -299,7 +621,7 @@ impl FedplayApp {
         let import_folder_button = gtk4::Button::from_icon_name("folder-open-symbolic");
 
         import_folder_button.add_css_class("flat");
-        import_folder_button.set_tooltip_text(Some("Importar pasta de música"));
+        import_folder_button.set_tooltip_text(Some(&crate::i18n::tr("Import music folder")));
 
         header.pack_end(&import_folder_button);
 
@@ -314,6 +636,7 @@ impl FedplayApp {
             open_folder_import_dialog(
                 parent_window.clone(),
                 Arc::clone(&library),
+                Rc::clone(&playback_queue_button),
                 toast_for_button.clone(),
                 Rc::clone(&library_view_for_button),
                 stack_for_button.clone(),
@@ -321,37 +644,215 @@ impl FedplayApp {
             );
         });
 
-        let initial_track_count = match self.library.lock() {
-            Ok(manager) => match manager.get_tracks() {
+        let navigation_stack = stack.clone();
+        let navigation_title = title.clone();
+        let navigation_view = Rc::clone(&library_view);
+        sidebar.list_box.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let index = row.index();
+            let tracks = navigation_view.tracks_snapshot();
+            match index {
+                0 => {
+                    let empty = tracks.is_empty();
+                    navigation_view.set_tracks(tracks.clone());
+                    navigation_stack.set_visible_child_name(if empty {
+                        "empty"
+                    } else {
+                        "library"
+                    });
+                    navigation_title.set_title(&crate::i18n::tr("All Music"));
+                    navigation_title.set_subtitle(&format!("{} faixas", tracks.len()));
+                }
+                1 => {
+                    let count = tracks
+                        .iter()
+                        .map(Track::display_artist)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len();
+                    artists_view.set_tracks(tracks);
+                    navigation_stack.set_visible_child_name("artists");
+                    navigation_title.set_title(&crate::i18n::tr("Artists"));
+                    navigation_title.set_subtitle(&format!("{count} artistas"));
+                }
+                2 => {
+                    let count = tracks
+                        .iter()
+                        .map(|t| (t.display_artist(), t.metadata.album.clone()))
+                        .collect::<std::collections::HashSet<_>>()
+                        .len();
+                    albums_view.set_tracks(tracks);
+                    navigation_stack.set_visible_child_name("albums");
+                    navigation_title.set_title(&crate::i18n::tr("Albums"));
+                    navigation_title.set_subtitle(&format!("{count} álbuns"));
+                }
+                3 => {
+                    navigation_stack.set_visible_child_name("playlists");
+                    navigation_title.set_title(&crate::i18n::tr("Playlists"));
+                    navigation_title.set_subtitle("");
+                }
+                _ => {}
+            }
+        });
+
+        let search_view = Rc::clone(&library_view);
+        let search_stack = stack.clone();
+        let search_title = title.clone();
+        let navigation = sidebar.list_box.clone();
+        sidebar.search.connect_search_changed(move |entry| {
+            if let Some(row) = navigation.row_at_index(0) {
+                navigation.select_row(Some(&row));
+            }
+            search_stack.set_visible_child_name("library");
+            search_title.set_title(&crate::i18n::tr("All Music"));
+            search_view.set_query(entry.text().as_str());
+        });
+
+        stack.set_visible_child_name("empty");
+        title.set_subtitle("");
+        let initial_view = Rc::clone(&library_view);
+        let initial_queue = Rc::clone(&self.playback_queue);
+        let initial_stack = stack.clone();
+        let initial_title = title.clone();
+        crate::background::library(
+            |manager| manager.get_tracks().map_err(|error| error.to_string()),
+            move |result| match result {
                 Ok(tracks) => {
                     let count = tracks.len();
-                    library_view.set_tracks(tracks);
-                    count
+                    initial_queue.borrow_mut().replace_tracks(tracks.clone());
+                    initial_view.set_tracks(tracks);
+                    if matches!(
+                        initial_stack.visible_child_name().as_deref(),
+                        Some("empty" | "library")
+                    ) {
+                        initial_title.set_subtitle(&format!("{count} faixas"));
+                        initial_stack.set_visible_child_name(if count == 0 {
+                            "empty"
+                        } else {
+                            "library"
+                        });
+                    }
                 }
-                Err(error) => {
-                    eprintln!("Erro ao carregar biblioteca: {error}");
-                    0
-                }
+                Err(error) => eprintln!("Erro ao carregar biblioteca: {error}"),
             },
-            Err(error) => {
-                eprintln!("Erro ao aceder à biblioteca: {error}");
-                0
-            }
-        };
-
-        title.set_subtitle(&format!("{initial_track_count} faixas"));
-
-        stack.set_visible_child_name(if initial_track_count == 0 {
-            "empty"
-        } else {
-            "library"
-        });
+        );
 
         // Conectar o duplo-clique nas faixas da biblioteca
         let player_clone_library = self.player.clone();
         let player_bar_clone_library = Rc::clone(player_bar);
+        let queue_clone_library = Rc::clone(&self.playback_queue);
 
+        let queue_next = Rc::clone(&self.playback_queue);
+        let player_next = Rc::clone(&self.player);
+        let player_bar_next = Rc::clone(player_bar);
+
+        player_bar.connect_next_clicked(move || {
+            // Obter uma cópia da próxima faixa e libertar o borrow da fila.
+            let next_track = { queue_next.borrow_mut().next_track().cloned() };
+
+            let Some(track) = next_track else {
+                println!("[Fedplay UI] Não existe próxima faixa.");
+                return;
+            };
+
+            let mut player = player_next.borrow_mut();
+
+            match player.load(&track) {
+                Ok(()) => match player.play() {
+                    Ok(()) => {
+                        player_bar_next.set_track(&track);
+                        player_bar_next.set_playback_state(PlaybackState::Playing);
+
+                        println!("[Fedplay UI] Próxima faixa: {}", track.display_title());
+                    }
+                    Err(error) => {
+                        eprintln!("[Fedplay UI] Erro ao reproduzir próxima faixa: {error}");
+                    }
+                },
+                Err(error) => {
+                    eprintln!("[Fedplay UI] Erro ao carregar próxima faixa: {error}");
+                }
+            }
+        });
+
+        let queue_previous = Rc::clone(&self.playback_queue);
+        let player_previous = Rc::clone(&self.player);
+        let player_bar_previous = Rc::clone(player_bar);
+
+        let queue_repeat = Rc::clone(&self.playback_queue);
+
+        player_bar.connect_repeat_changed(move |mode| {
+            queue_repeat.borrow_mut().set_repeat_mode(mode);
+
+            println!("[Fedplay UI] Modo de repetição: {:?}", mode);
+        });
+
+        let queue_shuffle = Rc::clone(&self.playback_queue);
+
+        player_bar.connect_shuffle_changed(move |enabled| {
+            queue_shuffle.borrow_mut().set_shuffle(enabled);
+
+            println!(
+                "[Fedplay UI] Shuffle: {}",
+                if enabled { "Activado" } else { "Desactivado" }
+            );
+        });
+
+        player_bar.connect_previous_clicked(move || {
+            let previous_track = { queue_previous.borrow_mut().previous_track().cloned() };
+
+            let Some(track) = previous_track else {
+                println!("[Fedplay UI] Não existe faixa anterior.");
+                return;
+            };
+
+            let mut player = player_previous.borrow_mut();
+
+            match player.load(&track) {
+                Ok(()) => match player.play() {
+                    Ok(()) => {
+                        player_bar_previous.set_track(&track);
+                        player_bar_previous.set_playback_state(PlaybackState::Playing);
+
+                        println!("[Fedplay UI] Faixa anterior: {}", track.display_title());
+                    }
+                    Err(error) => {
+                        eprintln!("[Fedplay UI] Erro ao reproduzir faixa anterior: {error}");
+                    }
+                },
+                Err(error) => {
+                    eprintln!("[Fedplay UI] Erro ao carregar faixa anterior: {error}");
+                }
+            }
+        });
+
+        let library_for_activation = Rc::clone(&library_view);
         library_view.connect_track_activated(move |track| {
+            // Atualizar a faixa atual na fila.
+            {
+                let mut queue = queue_clone_library.borrow_mut();
+
+                queue.replace_tracks(library_for_activation.tracks_snapshot());
+                let index = queue
+                    .tracks()
+                    .iter()
+                    .position(|queued_track| queued_track.id == track.id);
+
+                match index {
+                    Some(index) => {
+                        queue.set_current(index);
+                    }
+
+                    None => {
+                        // Caso a faixa ainda não esteja na fila.
+                        queue.add(track.clone());
+
+                        let last_index = queue.len() - 1;
+                        queue.set_current(last_index);
+                    }
+                }
+            }
+
+            // Carregar e reproduzir a faixa.
             let mut player = player_clone_library.borrow_mut();
 
             if player.load(track).is_ok() && player.play().is_ok() {
@@ -369,7 +870,7 @@ impl FedplayApp {
     ) -> adw::NavigationSplitView {
         let split_view = adw::NavigationSplitView::new();
 
-        split_view.set_max_sidebar_width(280.0);
+        split_view.set_max_sidebar_width(300.0);
         split_view.set_min_sidebar_width(240.0);
 
         let sidebar_page = adw::NavigationPage::builder()
@@ -393,67 +894,54 @@ impl FedplayApp {
     // Adicionar música
     // --------------------------------------------------
 
-    fn setup_add_button(&self, header: &adw::HeaderBar, player_bar: &Rc<PlayerBar>) {
-        let add_button = gtk4::Button::from_icon_name("list-add-symbolic");
-
-        add_button.add_css_class("flat");
-
-        add_button.set_tooltip_text(Some("Adicionar ficheiro de áudio"));
-
-        let player = Rc::clone(&self.player);
-        let player_bar = Rc::clone(player_bar);
-
-        add_button.connect_clicked(move |_| {
+    fn setup_add_button(
+        &self,
+        header: &adw::HeaderBar,
+        window: &adw::ApplicationWindow,
+        view: Rc<LibraryView>,
+        stack: &gtk4::Stack,
+        toast: &adw::ToastOverlay,
+        title: &adw::WindowTitle,
+    ) {
+        let button = gtk4::Button::from_icon_name("list-add-symbolic");
+        button.add_css_class("flat");
+        button.set_tooltip_text(Some(&crate::i18n::tr("Add audio file")));
+        let window = window.clone();
+        let library = Arc::clone(&self.library);
+        let queue = Rc::clone(&self.playback_queue);
+        let stack = stack.clone();
+        let toast = toast.clone();
+        let title = title.clone();
+        button.connect_clicked(move |_| {
             let dialog = gtk4::FileDialog::new();
-
-            dialog.set_title("Selecionar ficheiro de áudio");
-
+            dialog.set_title(&crate::i18n::tr("Select audio file"));
             let filter = gtk4::FileFilter::new();
-            filter.set_name(Some("Ficheiros de áudio"));
-
-            for mime_type in ["audio/mpeg", "audio/mp4", "audio/x-m4a"] {
-                filter.add_mime_type(mime_type);
+            filter.set_name(Some("MP3 / M4A"));
+            for mime in ["audio/mpeg", "audio/mp4", "audio/x-m4a"] {
+                filter.add_mime_type(mime);
             }
-
             dialog.set_default_filter(Some(&filter));
-
-            let player = Rc::clone(&player);
-            let player_bar = Rc::clone(&player_bar);
-
-            dialog.open(
-                None::<&gtk4::Window>,
+            let library = Arc::clone(&library);
+            let queue = Rc::clone(&queue);
+            let view = Rc::clone(&view);
+            let stack = stack.clone();
+            let toast = toast.clone();
+            let title = title.clone();
+            dialog.open_multiple(
+                Some(&window),
                 None::<&gtk4::gio::Cancellable>,
                 move |result| {
-                    let file = match result {
-                        Ok(file) => file,
-                        Err(error) => {
-                            // Silencia o erro se o usuário apenas fechou a janela
-                            if !error.message().contains("Dismissed")
-                                && !error.message().contains("cancelado")
-                            {
-                                eprintln!("Erro ao selecionar arquivo: {}", error);
-                            }
-                            return;
-                        }
-                    };
-
-                    let Some(path) = file.path() else {
-                        eprintln!("Não foi possível obter o caminho do ficheiro.");
-                        return;
-                    };
-
-                    if let Err(error) = load_track(&player, &player_bar, &path) {
-                        eprintln!(
-                            "Não foi possível reproduzir '{}': {}",
-                            path.display(),
-                            error
-                        );
+                    let Ok(files) = result else { return };
+                    let paths: Vec<PathBuf> = (0..files.n_items())
+                        .filter_map(|i| files.item(i)?.downcast::<gtk4::gio::File>().ok()?.path())
+                        .collect();
+                    if !paths.is_empty() {
+                        start_directory_import(library, queue, paths, toast, view, stack, title);
                     }
                 },
             );
         });
-
-        header.pack_end(&add_button);
+        header.pack_end(&button);
     }
 
     // --------------------------------------------------
@@ -466,42 +954,147 @@ impl FedplayApp {
         window: &adw::ApplicationWindow,
         player_bar: &Rc<PlayerBar>,
         toast_overlay: &adw::ToastOverlay,
+        library_view: Rc<LibraryView>,
     ) {
         let edit_button = gtk4::Button::from_icon_name("document-edit-symbolic");
-
         edit_button.add_css_class("flat");
+        edit_button.set_tooltip_text(Some(&crate::i18n::tr("Edit selected track metadata")));
+        let undo_button = gtk4::Button::from_icon_name("edit-undo-symbolic");
+        let redo_button = gtk4::Button::from_icon_name("edit-redo-symbolic");
+        undo_button.set_tooltip_text(Some(&crate::i18n::tr("Undo metadata edit")));
+        redo_button.set_tooltip_text(Some(&crate::i18n::tr("Redo metadata edit")));
+        undo_button.set_sensitive(false);
+        redo_button.set_sensitive(false);
+        header.pack_end(&edit_button);
+        header.pack_end(&undo_button);
+        header.pack_end(&redo_button);
 
-        edit_button.set_tooltip_text(Some("Editar metadados da faixa atual"));
-
-        let player_bar = Rc::clone(player_bar);
-        let toast_overlay = toast_overlay.clone();
-        let parent_window = window.clone();
-
+        let history = Rc::new(RefCell::new(EditHistory::default()));
+        let player = Rc::clone(player_bar);
+        let toast = toast_overlay.clone();
+        let parent = window.clone();
+        let library = Arc::clone(&self.library);
+        let queue = Rc::clone(&self.playback_queue);
+        let view = Rc::clone(&library_view);
+        let history_edit = Rc::clone(&history);
+        let undo = undo_button.clone();
+        let redo = redo_button.clone();
         edit_button.connect_clicked(move |_| {
-            let Some(track) = player_bar.get_current_track() else {
-                show_toast(&toast_overlay, "Nenhuma faixa selecionada para editar");
-
+            let Some(mut track) = view
+                .get_selected_track()
+                .or_else(|| player.get_current_track())
+            else {
+                show_toast(&toast, "Nenhuma faixa selecionada para editar");
                 return;
             };
-
-            let player_bar_for_saved = Rc::clone(&player_bar);
-            let toast_for_saved = toast_overlay.clone();
-
-            let on_saved = Rc::new(move |updated_track: Track| {
-                // Atualizar a faixa apresentada no leitor.
-                player_bar_for_saved.set_track(&updated_track);
-
-                show_toast(&toast_for_saved, "Metadados guardados com sucesso");
-            });
-
-            let dialog = TagEditorDialog::new(&track, on_saved);
-
-            dialog.widget.set_transient_for(Some(&parent_window));
-
-            dialog.widget.present();
+            let path = track.path.clone();
+            let player = Rc::clone(&player);
+            let toast = toast.clone();
+            let library = Arc::clone(&library);
+            let queue = Rc::clone(&queue);
+            let view = Rc::clone(&view);
+            let history = Rc::clone(&history_edit);
+            let undo = undo.clone();
+            let redo = redo.clone();
+            let parent = parent.clone();
+            crate::background::run(
+                move || read_metadata(&path),
+                move |result| {
+                    if let Ok(metadata) = result {
+                        track.metadata = metadata;
+                    }
+                    let before = track.clone();
+                    let on_saved = Rc::new(move |updated: Track| {
+                        history
+                            .borrow_mut()
+                            .undo
+                            .push((before.clone(), updated.clone()));
+                        history.borrow_mut().redo.clear();
+                        undo.set_sensitive(true);
+                        redo.set_sensitive(false);
+                        refresh_edited_track(&updated, &library, &queue, &view, &player, &toast);
+                        show_toast(&toast, "Metadados guardados com sucesso");
+                    });
+                    let dialog = TagEditorDialog::new(&track, on_saved);
+                    dialog.widget.set_transient_for(Some(&parent));
+                    dialog.widget.present();
+                },
+            );
         });
 
-        header.pack_end(&edit_button);
+        for (button, is_undo) in [(undo_button.clone(), true), (redo_button.clone(), false)] {
+            let history = Rc::clone(&history);
+            let undo_button = undo_button.clone();
+            let redo_button = redo_button.clone();
+            let library = Arc::clone(&self.library);
+            let queue = Rc::clone(&self.playback_queue);
+            let view = Rc::clone(&library_view);
+            let player = Rc::clone(player_bar);
+            let toast = toast_overlay.clone();
+            button.connect_clicked(move |_| {
+                let entry = {
+                    let mut history = history.borrow_mut();
+                    if is_undo {
+                        history.undo.pop()
+                    } else {
+                        history.redo.pop()
+                    }
+                };
+                let Some((before, after)) = entry else { return };
+                let target = if is_undo {
+                    before.clone()
+                } else {
+                    after.clone()
+                };
+                let path = target.path.clone();
+                let metadata = target.metadata.clone();
+                undo_button.set_sensitive(false);
+                redo_button.set_sensitive(false);
+                let history = Rc::clone(&history);
+                let undo_button = undo_button.clone();
+                let redo_button = redo_button.clone();
+                let library = Arc::clone(&library);
+                let queue = Rc::clone(&queue);
+                let view = Rc::clone(&view);
+                let player = Rc::clone(&player);
+                let toast = toast.clone();
+                crate::background::run(
+                    move || {
+                        fedplay_core::write_metadata(&path, &metadata).map_err(|e| e.to_string())
+                    },
+                    move |result| {
+                        let mut history = history.borrow_mut();
+                        match result {
+                            Ok(()) => {
+                                refresh_edited_track(
+                                    &target, &library, &queue, &view, &player, &toast,
+                                );
+                                if is_undo {
+                                    history.redo.push((before, after));
+                                } else {
+                                    history.undo.push((before, after));
+                                }
+                            }
+                            Err(error) => {
+                                show_toast(&toast, &format!("Erro ao alterar metadados: {error}"));
+                                if is_undo {
+                                    history.undo.push((before, after));
+                                } else {
+                                    history.redo.push((before, after));
+                                }
+                            }
+                        }
+                        undo_button.set_sensitive(!history.undo.is_empty());
+                        redo_button.set_sensitive(!history.redo.is_empty());
+                    },
+                );
+            });
+        }
+        let action = gtk4::gio::SimpleAction::new("edit-tags", None);
+        action.connect_activate(move |_, _| edit_button.emit_clicked());
+        window.add_action(&action);
+        self.app
+            .set_accels_for_action("win.edit-tags", &["<Control>e"]);
     }
 
     // --------------------------------------------------
@@ -509,43 +1102,16 @@ impl FedplayApp {
     // --------------------------------------------------
 
     fn load_css(&self) {
-        let css_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/style.css");
-
         let provider = gtk4::CssProvider::new();
-
-        if css_path.is_file() {
-            provider.load_from_path(&css_path);
-
-            println!("CSS carregado: {}", css_path.display());
-        } else {
-            eprintln!("CSS não encontrado: {}", css_path.display());
-
-            provider.load_from_data(
-                r#"
-                .fedplay-window {
-                    background-color: #242424;
-                }
-
-                .player-bar {
-                    background-color: #1e1e1e;
-                }
-
-                .track-row:hover {
-                    background-color: rgba(53, 132, 228, 0.1);
-                }
-                "#,
-            );
-        }
-
+        provider.load_from_data(include_str!("../data/style.css"));
         if let Some(display) = gtk4::gdk::Display::default() {
             gtk4::style_context_add_provider_for_display(
                 &display,
                 &provider,
                 gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
-        } else {
-            eprintln!("Não foi possível obter o display GTK.");
         }
+        apply_color_scheme(&read_color_scheme());
     }
 }
 
@@ -553,9 +1119,118 @@ impl FedplayApp {
 // Funções auxiliares
 // ------------------------------------------------------
 
+fn preferences_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .map(|path| path.join("fedplay/appearance"))
+}
+
+fn read_color_scheme() -> String {
+    preferences_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_else(|| "system".into())
+}
+
+fn apply_color_scheme(scheme: &str) {
+    let scheme = match scheme {
+        "light" => adw::ColorScheme::ForceLight,
+        "dark" => adw::ColorScheme::ForceDark,
+        _ => adw::ColorScheme::PreferDark,
+    };
+    adw::StyleManager::default().set_color_scheme(scheme);
+}
+
+fn show_preferences(parent: &adw::ApplicationWindow) {
+    let window = adw::PreferencesWindow::builder()
+        .title("Preferências")
+        .transient_for(parent)
+        .modal(true)
+        .build();
+    let page = adw::PreferencesPage::new();
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&crate::i18n::tr("Appearance"));
+    let row = adw::ComboRow::new();
+    row.set_title(&crate::i18n::tr("Theme"));
+    let choices = gtk4::StringList::new(&["Sistema", "Claro", "Escuro"]);
+    row.set_model(Some(&choices));
+    row.set_selected(match read_color_scheme().as_str() {
+        "light" => 1,
+        "dark" => 2,
+        _ => 0,
+    });
+    row.connect_selected_notify(|row| {
+        let scheme = match row.selected() {
+            1 => "light",
+            2 => "dark",
+            _ => "system",
+        };
+        apply_color_scheme(scheme);
+        if let Some(path) = preferences_path() {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(path, scheme);
+        }
+    });
+    group.add(&row);
+    page.add(&group);
+    window.add(&page);
+    window.present();
+}
+
+#[derive(Default)]
+struct EditHistory {
+    undo: Vec<(Track, Track)>,
+    redo: Vec<(Track, Track)>,
+}
+
+fn refresh_edited_track(
+    track: &Track,
+    _library: &Arc<Mutex<LibraryManager>>,
+    queue: &Rc<RefCell<PlaybackQueue>>,
+    view: &Rc<LibraryView>,
+    player: &Rc<PlayerBar>,
+    toast: &adw::ToastOverlay,
+) {
+    crate::artwork::invalidate(&track.path);
+    if player
+        .get_current_track()
+        .is_some_and(|current| current.path == track.path)
+    {
+        player.set_track(track);
+    }
+    if track.id == 0 {
+        return;
+    }
+    let updated = track.clone();
+    let queue = Rc::clone(queue);
+    let view = Rc::clone(view);
+    let toast = toast.clone();
+    crate::background::library(
+        move |manager| {
+            manager
+                .update_track_metadata(&updated)
+                .map_err(|e| e.to_string())?;
+            manager.get_tracks().map_err(|e| e.to_string())
+        },
+        move |result| match result {
+            Ok(tracks) => {
+                queue.borrow_mut().replace_tracks(tracks.clone());
+                view.set_tracks(tracks);
+            }
+            Err(error) => show_toast(
+                &toast,
+                &format!("Não foi possível atualizar a biblioteca: {error}"),
+            ),
+        },
+    );
+}
+
 fn start_directory_import(
-    library: Arc<Mutex<LibraryManager>>,
-    path: PathBuf,
+    _library: Arc<Mutex<LibraryManager>>,
+    playback_queue: Rc<RefCell<PlaybackQueue>>,
+    paths: Vec<PathBuf>,
     toast_overlay: adw::ToastOverlay,
     library_view: Rc<LibraryView>,
     stack: gtk4::Stack,
@@ -566,19 +1241,17 @@ fn start_directory_import(
     let (sender, receiver) = mpsc::channel();
 
     std::thread::spawn(move || {
-        let result = match library.lock() {
-            Ok(manager) => match manager.import_directory(&path) {
-                Ok(summary) => manager
-                    .get_tracks()
-                    .map(|tracks| (summary, tracks))
-                    .map_err(|error| error.to_string()),
-
-                Err(error) => Err(error.to_string()),
-            },
-
-            Err(error) => Err(format!("Não foi possível aceder à biblioteca: {error}")),
-        };
-
+        // A importação usa uma ligação própria e não retém o mutex da interface.
+        let result = (|| {
+            let path = database_path()?;
+            let database = Database::new(path).map_err(|e| e.to_string())?;
+            let manager = LibraryManager::new(database);
+            let summary = manager
+                .import_paths(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+                .map_err(|e| e.to_string())?;
+            let tracks = manager.get_tracks().map_err(|e| e.to_string())?;
+            Ok::<_, String>((summary, tracks))
+        })();
         let _ = sender.send(result);
     });
 
@@ -587,10 +1260,17 @@ fn start_directory_import(
             Ok(Ok((summary, tracks))) => {
                 let count = tracks.len();
 
-                // Atualizar os dados e as linhas da biblioteca.
+                // Actualizar a fila preservando o estado de reprodução.
+                {
+                    let mut queue = playback_queue.borrow_mut();
+
+                    queue.replace_tracks(tracks.clone());
+                }
+
+                // Actualizar os dados e as linhas da biblioteca.
                 library_view.set_tracks(tracks);
 
-                // Atualizar a contagem do cabeçalho.
+                // Actualizar a contagem do cabeçalho.
                 title.set_subtitle(&format!("{count} faixas"));
 
                 // Mostrar a view adequada.
@@ -636,27 +1316,8 @@ fn start_directory_import(
 fn load_track(
     player: &Rc<RefCell<GStreamerPlayer>>,
     player_bar: &Rc<PlayerBar>,
-    path: &Path,
+    track: Track,
 ) -> Result<(), String> {
-    if !path.is_file() {
-        return Err("O caminho selecionado não corresponde a um ficheiro.".to_string());
-    }
-
-    // Tentar ler os metadados existentes.
-    let mut metadata = read_metadata(path).unwrap_or_else(|_| TrackMetadata::default());
-
-    // Usar o nome do ficheiro como título, se necessário.
-    if metadata.title.is_none() {
-        metadata.title = path
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .map(str::to_string);
-    }
-
-    // TODO: substituir o ID fixo por um identificador único
-    // quando a biblioteca de músicas estiver integrada.
-    let track = Track::new(1, path.to_path_buf(), metadata);
-
     {
         let mut audio_player = player
             .try_borrow_mut()
@@ -681,13 +1342,14 @@ fn load_track(
 fn open_folder_import_dialog(
     parent_window: adw::ApplicationWindow,
     library: Arc<Mutex<LibraryManager>>,
+    playback_queue: Rc<RefCell<PlaybackQueue>>,
     toast_overlay: adw::ToastOverlay,
     library_view: Rc<LibraryView>,
     stack: gtk4::Stack,
     title: adw::WindowTitle,
 ) {
     let dialog = gtk4::FileDialog::new();
-    dialog.set_title("Selecionar pasta de música");
+    dialog.set_title(&crate::i18n::tr("Select music folder"));
 
     dialog.select_folder(
         Some(&parent_window),
@@ -706,7 +1368,15 @@ fn open_folder_import_dialog(
                 return;
             };
 
-            start_directory_import(library, path, toast_overlay, library_view, stack, title);
+            start_directory_import(
+                library,
+                playback_queue,
+                vec![path],
+                toast_overlay,
+                library_view,
+                stack,
+                title,
+            );
         },
     );
 }
@@ -720,7 +1390,7 @@ fn show_toast(overlay: &adw::ToastOverlay, message: &str) {
     overlay.add_toast(toast);
 }
 
-fn database_path() -> Result<PathBuf, String> {
+pub(crate) fn database_path() -> Result<PathBuf, String> {
     let data_dir = match std::env::var_os("XDG_DATA_HOME") {
         Some(path) => PathBuf::from(path),
         None => {

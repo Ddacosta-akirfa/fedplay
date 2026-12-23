@@ -164,7 +164,7 @@ impl DirectoryScanner {
         Ok(())
     }
 
-    fn is_audio_file(path: &Path) -> bool {
+    pub(crate) fn is_audio_file(path: &Path) -> bool {
         path.extension()
             .and_then(|extension| extension.to_str())
             .map(|extension| AUDIO_EXTENSIONS.contains(&extension.to_lowercase().as_str()))

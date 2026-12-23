@@ -1,56 +1,21 @@
 //! Player bar persistente do Fedplay
 
 use fedplay_audio::GStreamerPlayer;
-use fedplay_core::{PlaybackState, Track};
+use fedplay_core::{PlaybackState, RepeatMode, Track};
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-/// Modos de repetição da Player Bar
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepeatMode {
-    None,
-    RepeatAll,
-    RepeatOne,
-    RepeatUntilEnd,
-}
-
-impl RepeatMode {
-    pub fn next(&self) -> Self {
-        match self {
-            RepeatMode::None => RepeatMode::RepeatAll,
-            RepeatMode::RepeatAll => RepeatMode::RepeatOne,
-            RepeatMode::RepeatOne => RepeatMode::RepeatUntilEnd,
-            RepeatMode::RepeatUntilEnd => RepeatMode::None,
-        }
-    }
-
-    pub fn icon_name(&self) -> &'static str {
-        match self {
-            RepeatMode::None => "media-playlist-repeat-symbolic",
-            RepeatMode::RepeatAll => "media-playlist-repeat-symbolic",
-            RepeatMode::RepeatOne => "media-playlist-repeat-song-symbolic",
-            RepeatMode::RepeatUntilEnd => "media-playlist-consecutive-symbolic",
-        }
-    }
-
-    pub fn tooltip(&self) -> &'static str {
-        match self {
-            RepeatMode::None => "Repetição desativada",
-            RepeatMode::RepeatAll => "Repetir todas as músicas",
-            RepeatMode::RepeatOne => "Repetir música atual",
-            RepeatMode::RepeatUntilEnd => "Tocar até ao fim da playlist",
-        }
-    }
-}
 
 /// Player bar na parte inferior da janela
 pub struct PlayerBar {
     pub widget: gtk4::Box,
     title_label: gtk4::Label,
     artist_label: gtk4::Label,
-    cover_image: gtk4::Image, // ← NOVO: Referência à imagem da capa
+    details_label: gtk4::Label,
+    cover_image: gtk4::Image,
     play_button: gtk4::Button,
+    prev_button: gtk4::Button,
+    next_button: gtk4::Button,
     shuffle_button: gtk4::Button,
     repeat_button: gtk4::Button,
     favorite_button: gtk4::Button,
@@ -62,6 +27,7 @@ pub struct PlayerBar {
     total_time: gtk4::Label,
     progress_scale: gtk4::Scale,
     updating_progress: Rc<Cell<bool>>,
+    favorite_generation: Rc<Cell<u64>>,
 }
 
 impl PlayerBar {
@@ -69,10 +35,6 @@ impl PlayerBar {
     pub fn new(player: Rc<RefCell<GStreamerPlayer>>) -> Self {
         let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
         bar.add_css_class("player-bar");
-        bar.set_margin_start(16);
-        bar.set_margin_end(16);
-        bar.set_margin_top(8);
-        bar.set_margin_bottom(8);
 
         // Coluna esquerda: capa + info
         let info_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
@@ -87,7 +49,7 @@ impl PlayerBar {
         let text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         text_box.set_valign(gtk4::Align::Center);
 
-        let title_label = gtk4::Label::new(Some("Nenhuma faixa selecionada"));
+        let title_label = gtk4::Label::new(Some(&crate::i18n::tr("No track selected")));
         title_label.add_css_class("body-medium");
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title_label.set_halign(gtk4::Align::Start);
@@ -99,6 +61,11 @@ impl PlayerBar {
 
         text_box.append(&title_label);
         text_box.append(&artist_label);
+        let details_label = gtk4::Label::new(None);
+        details_label.add_css_class("dim-label");
+        details_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        details_label.set_halign(gtk4::Align::Start);
+        text_box.append(&details_label);
 
         info_box.append(&cover_image);
         info_box.append(&text_box);
@@ -116,15 +83,15 @@ impl PlayerBar {
 
         let prev_button = gtk4::Button::from_icon_name("media-skip-backward-symbolic");
         prev_button.add_css_class("control-button");
-        prev_button.set_tooltip_text(Some("Faixa anterior"));
+        prev_button.set_tooltip_text(Some(&crate::i18n::tr("Previous track")));
 
         let play_button = gtk4::Button::from_icon_name("media-playback-start-symbolic");
         play_button.add_css_class("play-button");
-        play_button.set_tooltip_text(Some("Reproduzir/Pausar"));
+        play_button.set_tooltip_text(Some(&crate::i18n::tr("Play/Pause")));
 
         let next_button = gtk4::Button::from_icon_name("media-skip-forward-symbolic");
         next_button.add_css_class("control-button");
-        next_button.set_tooltip_text(Some("Próxima faixa"));
+        next_button.set_tooltip_text(Some(&crate::i18n::tr("Next track")));
 
         let repeat_button = gtk4::Button::from_icon_name("media-playlist-repeat-symbolic");
         repeat_button.add_css_class("control-button");
@@ -132,7 +99,7 @@ impl PlayerBar {
 
         let favorite_button = gtk4::Button::from_icon_name("non-starred-symbolic");
         favorite_button.add_css_class("control-button");
-        favorite_button.set_tooltip_text(Some("Favoritar esta música"));
+        favorite_button.set_tooltip_text(Some(&crate::i18n::tr("Favorite this track")));
 
         // Lógica do Shuffle
         let shuffle_enabled = Rc::new(RefCell::new(false));
@@ -169,38 +136,69 @@ impl PlayerBar {
         });
 
         // Lógica do Repeat
-        let repeat_mode = Rc::new(RefCell::new(RepeatMode::None));
+        let repeat_mode = Rc::new(RefCell::new(RepeatMode::Off));
         let repeat_btn_clone = repeat_button.clone();
-        let repeat_state = repeat_mode.clone();
+        let repeat_state = Rc::clone(&repeat_mode);
+
         repeat_button.connect_clicked(move |_| {
             let mut mode = repeat_state.borrow_mut();
-            *mode = mode.next();
-            repeat_btn_clone.set_icon_name(mode.icon_name());
-            repeat_btn_clone.set_tooltip_text(Some(mode.tooltip()));
 
-            if *mode != RepeatMode::None {
+            *mode = match *mode {
+                RepeatMode::Off => RepeatMode::All,
+                RepeatMode::All => RepeatMode::One,
+                RepeatMode::One => RepeatMode::Off,
+            };
+
+            repeat_btn_clone.set_icon_name(repeat_icon_name(*mode));
+            repeat_btn_clone.set_tooltip_text(Some(repeat_tooltip(*mode)));
+
+            if *mode != RepeatMode::Off {
                 repeat_btn_clone.add_css_class("active");
             } else {
                 repeat_btn_clone.remove_css_class("active");
             }
         });
 
+        let current_track: Rc<RefCell<Option<Track>>> = Rc::new(RefCell::new(None));
         // Lógica do Favorite
         let is_favorite = Rc::new(RefCell::new(false));
         let fav_btn_clone = favorite_button.clone();
         let fav_state = is_favorite.clone();
+        let favorite_track = Rc::clone(&current_track);
+        let favorite_generation = Rc::new(Cell::new(0u64));
+        let click_generation = Rc::clone(&favorite_generation);
         favorite_button.connect_clicked(move |_| {
-            let mut state = fav_state.borrow_mut();
-            *state = !*state;
-            if *state {
-                fav_btn_clone.set_icon_name("starred-symbolic");
-                fav_btn_clone.add_css_class("favorite-active");
-                fav_btn_clone.set_tooltip_text(Some("Remover dos favoritos"));
-            } else {
-                fav_btn_clone.set_icon_name("non-starred-symbolic");
-                fav_btn_clone.remove_css_class("favorite-active");
-                fav_btn_clone.set_tooltip_text(Some("Favoritar esta música"));
-            }
+            let Some(track) = favorite_track.borrow().clone().filter(|t| t.id != 0) else {
+                return;
+            };
+            let previous = *fav_state.borrow();
+            let next = !previous;
+            let generation = click_generation.get().wrapping_add(1);
+            click_generation.set(generation);
+            *fav_state.borrow_mut() = next;
+            update_favorite_button(&fav_btn_clone, next);
+            fav_btn_clone.set_sensitive(false);
+            let state = Rc::clone(&fav_state);
+            let button = fav_btn_clone.clone();
+            let current = Rc::clone(&click_generation);
+            crate::background::library(
+                move |manager| {
+                    manager
+                        .set_favorite(track.id, next)
+                        .map_err(|e| e.to_string())
+                },
+                move |result| {
+                    if current.get() != generation {
+                        return;
+                    }
+                    if let Err(error) = result {
+                        eprintln!("Favoritos: {error}");
+                        *state.borrow_mut() = previous;
+                        update_favorite_button(&button, previous);
+                    }
+                    button.set_sensitive(true);
+                },
+            );
         });
 
         buttons_box.append(&shuffle_button);
@@ -257,23 +255,38 @@ impl PlayerBar {
         actions_box.set_halign(gtk4::Align::End);
         actions_box.set_hexpand(true);
 
-        let volume_button = gtk4::Button::from_icon_name("audio-volume-high-symbolic");
-        volume_button.add_css_class("control-button");
-
-        actions_box.append(&volume_button);
+        let volume_icon = gtk4::Image::from_icon_name("audio-volume-high-symbolic");
+        let volume_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 1.0, 0.05);
+        volume_scale.set_size_request(95, -1);
+        volume_scale.set_draw_value(false);
+        volume_scale.set_value(1.0);
+        let volume_player = Rc::clone(&player);
+        volume_scale.connect_value_changed(move |scale| {
+            if let Err(error) = volume_player.borrow().set_volume(scale.value()) {
+                eprintln!("Erro ao alterar volume: {error}");
+            }
+        });
+        actions_box.append(&volume_icon);
+        actions_box.append(&volume_scale);
+        let edit = gtk4::Button::from_icon_name("document-edit-symbolic");
+        edit.add_css_class("flat");
+        edit.set_tooltip_text(Some(&crate::i18n::tr("Edit Metadata")));
+        edit.set_action_name(Some("win.edit-tags"));
+        actions_box.append(&edit);
 
         bar.append(&info_box);
         bar.append(&controls_box);
         bar.append(&actions_box);
 
-        let current_track = Rc::new(RefCell::new(None));
-
         Self {
             widget: bar,
             title_label,
             artist_label,
+            details_label,
             cover_image,
             play_button,
+            prev_button,
+            next_button,
             shuffle_button,
             repeat_button,
             favorite_button,
@@ -285,21 +298,92 @@ impl PlayerBar {
             total_time,
             progress_scale: scale,
             updating_progress,
+            favorite_generation,
         }
+    }
+
+    pub fn connect_repeat_changed<F>(&self, callback: F)
+    where
+        F: Fn(RepeatMode) + 'static,
+    {
+        let repeat_state = Rc::clone(&self.repeat_mode);
+
+        self.repeat_button.connect_clicked(move |_| {
+            callback(*repeat_state.borrow());
+        });
+    }
+
+    pub fn connect_shuffle_changed<F>(&self, callback: F)
+    where
+        F: Fn(bool) + 'static,
+    {
+        let shuffle_state = Rc::clone(&self.shuffle_enabled);
+
+        self.shuffle_button.connect_clicked(move |_| {
+            callback(*shuffle_state.borrow());
+        });
     }
 
     /// Atualiza as informações da faixa na interface
     pub fn set_track(&self, track: &Track) {
         self.title_label.set_text(&track.display_title());
         self.artist_label.set_text(&track.display_artist());
+        let mut details = Vec::new();
+        if let Some(album) = &track.metadata.album {
+            details.push(album.clone());
+        }
+        if let Some(number) = track.metadata.track_number {
+            details.push(format!("Faixa {number}"));
+        }
+        if let Some(year) = track.metadata.year {
+            details.push(year.to_string());
+        }
+        if let Some(genre) = &track.metadata.genre {
+            details.push(genre.clone());
+        }
+        self.details_label.set_text(&details.join(" · "));
+        self.details_label.set_visible(!details.is_empty());
         // self.play_button
         // .set_icon_name("media-playback-pause-symbolic");
+        let changed = self
+            .current_track
+            .borrow()
+            .as_ref()
+            .is_none_or(|old| old.path != track.path);
         *self.current_track.borrow_mut() = Some(track.clone());
-
-        // Resetar estado de favorito ao trocar de música
+        let generation = self.favorite_generation.get().wrapping_add(1);
+        self.favorite_generation.set(generation);
         *self.is_favorite.borrow_mut() = false;
-        self.favorite_button.set_icon_name("non-starred-symbolic");
-        self.favorite_button.remove_css_class("favorite-active");
+        update_favorite_button(&self.favorite_button, false);
+        self.favorite_button.set_sensitive(track.id != 0);
+        if track.id != 0 {
+            let id = track.id;
+            let state = Rc::clone(&self.is_favorite);
+            let button = self.favorite_button.clone();
+            let current = Rc::clone(&self.favorite_generation);
+            self.favorite_button.set_sensitive(false);
+            crate::background::library(
+                move |manager| {
+                    if changed {
+                        manager.record_play(id).map_err(|e| e.to_string())?;
+                    }
+                    manager.is_favorite(id).map_err(|e| e.to_string())
+                },
+                move |result| {
+                    if current.get() != generation {
+                        return;
+                    }
+                    match result {
+                        Ok(favorite) => {
+                            *state.borrow_mut() = favorite;
+                            update_favorite_button(&button, favorite);
+                        }
+                        Err(error) => eprintln!("Histórico/favoritos: {error}"),
+                    }
+                    button.set_sensitive(true);
+                },
+            );
+        }
 
         // Carregar a capa do ficheiro
         self.update_cover_art(track);
@@ -307,49 +391,9 @@ impl PlayerBar {
 
     /// Extrai e atualiza a capa da música
     fn update_cover_art(&self, track: &Track) {
-        use lofty::TaggedFileExt;
-
-        // Mostrar o ícone padrão enquanto não houver capa.
         self.cover_image
             .set_icon_name(Some("audio-x-generic-symbolic"));
-
-        // Ler os metadados do ficheiro.
-        let Ok(tagged_file) = lofty::read_from_path(&track.path) else {
-            return;
-        };
-
-        let Some(tag) = tagged_file.primary_tag() else {
-            return;
-        };
-
-        // Obter a primeira imagem incorporada nos metadados.
-        let Some(picture) = tag.pictures().first() else {
-            return;
-        };
-
-        let loader = gtk4::gdk_pixbuf::PixbufLoader::new();
-
-        if loader.write(picture.data()).is_err() {
-            return;
-        }
-
-        if loader.close().is_err() {
-            return;
-        }
-
-        let Some(pixbuf) = loader.pixbuf() else {
-            return;
-        };
-
-        // Redimensionar a capa para 50 × 50 pixels.
-        let Some(scaled) = pixbuf.scale_simple(50, 50, gtk4::gdk_pixbuf::InterpType::Bilinear)
-        else {
-            return;
-        };
-
-        // Converter para Texture e atualizar a interface.
-        let texture = gtk4::gdk::Texture::for_pixbuf(&scaled);
-        self.cover_image.set_paintable(Some(&texture));
+        crate::artwork::request(&self.cover_image, &track.path, 50, true);
     }
 
     /// Retorna a faixa atualmente carregada
@@ -382,32 +426,91 @@ impl PlayerBar {
                 self.play_button
                     .set_icon_name("media-playback-pause-symbolic");
 
-                self.play_button.set_tooltip_text(Some("Pausar reprodução"));
+                self.play_button
+                    .set_tooltip_text(Some(&crate::i18n::tr("Pause playback")));
             }
 
             PlaybackState::Paused | PlaybackState::Stopped => {
                 self.play_button
                     .set_icon_name("media-playback-start-symbolic");
 
-                self.play_button.set_tooltip_text(Some("Reproduzir"));
+                self.play_button
+                    .set_tooltip_text(Some(&crate::i18n::tr("Play")));
             }
         }
     }
 
-    pub fn is_shuffle_enabled(&self) -> bool {
-        *self.shuffle_enabled.borrow()
+    pub fn cycle_repeat(&self) {
+        self.repeat_button.emit_clicked();
     }
 
-    pub fn get_repeat_mode(&self) -> RepeatMode {
-        *self.repeat_mode.borrow()
+    pub fn toggle_playback(&self) {
+        self.play_button.emit_clicked();
     }
 
-    pub fn is_current_favorite(&self) -> bool {
-        *self.is_favorite.borrow()
+    pub fn next(&self) {
+        self.next_button.emit_clicked();
+    }
+
+    pub fn previous(&self) {
+        self.prev_button.emit_clicked();
+    }
+
+    /// Regista uma acção para o botão de faixa anterior.
+    pub fn connect_previous_clicked<F>(&self, callback: F)
+    where
+        F: Fn() + 'static,
+    {
+        self.prev_button.connect_clicked(move |_| {
+            callback();
+        });
+    }
+
+    /// Regista uma acção para o botão de próxima faixa.
+    pub fn connect_next_clicked<F>(&self, callback: F)
+    where
+        F: Fn() + 'static,
+    {
+        self.next_button.connect_clicked(move |_| {
+            callback();
+        });
     }
 }
 
+fn update_favorite_button(button: &gtk4::Button, favorite: bool) {
+    button.set_icon_name(if favorite {
+        "starred-symbolic"
+    } else {
+        "non-starred-symbolic"
+    });
+    if favorite {
+        button.add_css_class("favorite-active");
+    } else {
+        button.remove_css_class("favorite-active");
+    }
+    button.set_tooltip_text(Some(&crate::i18n::tr(if favorite {
+        "Remove from favorites"
+    } else {
+        "Favorite this track"
+    })));
+}
+
 // Funcoes auxiliares
+
+fn repeat_icon_name(mode: RepeatMode) -> &'static str {
+    match mode {
+        RepeatMode::Off | RepeatMode::All => "media-playlist-repeat-symbolic",
+        RepeatMode::One => "media-playlist-repeat-song-symbolic",
+    }
+}
+
+fn repeat_tooltip(mode: RepeatMode) -> &'static str {
+    match mode {
+        RepeatMode::Off => "Repetição desativada",
+        RepeatMode::All => "Repetir todas as músicas",
+        RepeatMode::One => "Repetir música atual",
+    }
+}
 
 /// Formata milissegundos no formato mm:ss ou hh:mm:ss.
 fn format_time(milliseconds: u64) -> String {

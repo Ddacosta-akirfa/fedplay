@@ -1,5 +1,6 @@
 //! Views do Fedplay
 
+pub mod collection_view;
 pub mod empty_view;
 pub mod library_view;
 pub mod playlists_view;
