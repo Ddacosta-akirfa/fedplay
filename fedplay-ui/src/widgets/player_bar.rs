@@ -79,27 +79,27 @@ impl PlayerBar {
 
         let shuffle_button = gtk4::Button::from_icon_name("media-playlist-shuffle-symbolic");
         shuffle_button.add_css_class("control-button");
-        shuffle_button.set_tooltip_text(Some("Embaralhar reprodução"));
+        crate::i18n::action_label(&shuffle_button, "Shuffle playback");
 
         let prev_button = gtk4::Button::from_icon_name("media-skip-backward-symbolic");
         prev_button.add_css_class("control-button");
-        prev_button.set_tooltip_text(Some(&crate::i18n::tr("Previous track")));
+        crate::i18n::action_label(&prev_button, "Previous track");
 
         let play_button = gtk4::Button::from_icon_name("media-playback-start-symbolic");
         play_button.add_css_class("play-button");
-        play_button.set_tooltip_text(Some(&crate::i18n::tr("Play/Pause")));
+        crate::i18n::action_label(&play_button, "Play/Pause");
 
         let next_button = gtk4::Button::from_icon_name("media-skip-forward-symbolic");
         next_button.add_css_class("control-button");
-        next_button.set_tooltip_text(Some(&crate::i18n::tr("Next track")));
+        crate::i18n::action_label(&next_button, "Next track");
 
         let repeat_button = gtk4::Button::from_icon_name("media-playlist-repeat-symbolic");
         repeat_button.add_css_class("control-button");
-        repeat_button.set_tooltip_text(Some("Repetição desativada"));
+        crate::i18n::action_label(&repeat_button, "Repeat off");
 
         let favorite_button = gtk4::Button::from_icon_name("non-starred-symbolic");
         favorite_button.add_css_class("control-button");
-        favorite_button.set_tooltip_text(Some(&crate::i18n::tr("Favorite this track")));
+        crate::i18n::action_label(&favorite_button, "Favorite this track");
 
         // Lógica do Shuffle
         let shuffle_enabled = Rc::new(RefCell::new(false));
@@ -108,12 +108,17 @@ impl PlayerBar {
         shuffle_button.connect_clicked(move |_| {
             let mut state = shuffle_state.borrow_mut();
             *state = !*state;
+            shuffle_btn_clone.update_state(&[gtk4::accessible::State::Pressed(if *state {
+                gtk4::AccessibleTristate::True
+            } else {
+                gtk4::AccessibleTristate::False
+            })]);
             if *state {
                 shuffle_btn_clone.add_css_class("active");
-                shuffle_btn_clone.set_tooltip_text(Some("Reprodução embaralhada"));
+                crate::i18n::action_label(&shuffle_btn_clone, "Shuffle enabled");
             } else {
                 shuffle_btn_clone.remove_css_class("active");
-                shuffle_btn_clone.set_tooltip_text(Some("Embaralhar reprodução"));
+                crate::i18n::action_label(&shuffle_btn_clone, "Shuffle playback");
             }
         });
 
@@ -150,7 +155,14 @@ impl PlayerBar {
             };
 
             repeat_btn_clone.set_icon_name(repeat_icon_name(*mode));
-            repeat_btn_clone.set_tooltip_text(Some(repeat_tooltip(*mode)));
+            crate::i18n::action_label(&repeat_btn_clone, repeat_tooltip(*mode));
+            repeat_btn_clone.update_state(&[gtk4::accessible::State::Pressed(
+                if *mode != RepeatMode::Off {
+                    gtk4::AccessibleTristate::True
+                } else {
+                    gtk4::AccessibleTristate::False
+                },
+            )]);
 
             if *mode != RepeatMode::Off {
                 repeat_btn_clone.add_css_class("active");
@@ -216,6 +228,9 @@ impl PlayerBar {
         current_time.add_css_class("numeric-mono");
 
         let scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
+        scale.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
+            "Playback position",
+        ))]);
 
         scale.set_draw_value(false);
         scale.set_size_request(300, -1);
@@ -257,6 +272,9 @@ impl PlayerBar {
 
         let volume_icon = gtk4::Image::from_icon_name("audio-volume-high-symbolic");
         let volume_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 1.0, 0.05);
+        volume_scale.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
+            "Volume",
+        ))]);
         volume_scale.set_size_request(95, -1);
         volume_scale.set_draw_value(false);
         volume_scale.set_value(1.0);
@@ -270,7 +288,7 @@ impl PlayerBar {
         actions_box.append(&volume_scale);
         let edit = gtk4::Button::from_icon_name("document-edit-symbolic");
         edit.add_css_class("flat");
-        edit.set_tooltip_text(Some(&crate::i18n::tr("Edit Metadata")));
+        crate::i18n::action_label(&edit, "Edit Metadata");
         edit.set_action_name(Some("win.edit-tags"));
         actions_box.append(&edit);
 
@@ -327,13 +345,14 @@ impl PlayerBar {
     /// Atualiza as informações da faixa na interface
     pub fn set_track(&self, track: &Track) {
         self.title_label.set_text(&track.display_title());
-        self.artist_label.set_text(&track.display_artist());
+        self.artist_label
+            .set_text(&crate::i18n::artist_name(&track.display_artist()));
         let mut details = Vec::new();
         if let Some(album) = &track.metadata.album {
             details.push(album.clone());
         }
         if let Some(number) = track.metadata.track_number {
-            details.push(format!("Faixa {number}"));
+            details.push(crate::i18n::tr("Track {n}").replace("{n}", &number.to_string()));
         }
         if let Some(year) = track.metadata.year {
             details.push(year.to_string());
@@ -426,16 +445,14 @@ impl PlayerBar {
                 self.play_button
                     .set_icon_name("media-playback-pause-symbolic");
 
-                self.play_button
-                    .set_tooltip_text(Some(&crate::i18n::tr("Pause playback")));
+                crate::i18n::action_label(&self.play_button, "Pause playback");
             }
 
             PlaybackState::Paused | PlaybackState::Stopped => {
                 self.play_button
                     .set_icon_name("media-playback-start-symbolic");
 
-                self.play_button
-                    .set_tooltip_text(Some(&crate::i18n::tr("Play")));
+                crate::i18n::action_label(&self.play_button, "Play");
             }
         }
     }
@@ -478,6 +495,11 @@ impl PlayerBar {
 }
 
 fn update_favorite_button(button: &gtk4::Button, favorite: bool) {
+    button.update_state(&[gtk4::accessible::State::Pressed(if favorite {
+        gtk4::AccessibleTristate::True
+    } else {
+        gtk4::AccessibleTristate::False
+    })]);
     button.set_icon_name(if favorite {
         "starred-symbolic"
     } else {
@@ -488,11 +510,14 @@ fn update_favorite_button(button: &gtk4::Button, favorite: bool) {
     } else {
         button.remove_css_class("favorite-active");
     }
-    button.set_tooltip_text(Some(&crate::i18n::tr(if favorite {
-        "Remove from favorites"
-    } else {
-        "Favorite this track"
-    })));
+    crate::i18n::action_label(
+        button,
+        if favorite {
+            "Remove from favorites"
+        } else {
+            "Favorite this track"
+        },
+    );
 }
 
 // Funcoes auxiliares
@@ -506,9 +531,9 @@ fn repeat_icon_name(mode: RepeatMode) -> &'static str {
 
 fn repeat_tooltip(mode: RepeatMode) -> &'static str {
     match mode {
-        RepeatMode::Off => "Repetição desativada",
-        RepeatMode::All => "Repetir todas as músicas",
-        RepeatMode::One => "Repetir música atual",
+        RepeatMode::Off => "Repeat off",
+        RepeatMode::All => "Repeat all tracks",
+        RepeatMode::One => "Repeat current track",
     }
 }
 

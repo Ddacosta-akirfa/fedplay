@@ -24,34 +24,40 @@ pub fn read_metadata(path: &Path) -> Result<TrackMetadata, MetadataError> {
     let tagged_file = match lofty::read_from_path(path) {
         Ok(file) => file,
         Err(e) => {
+            if let Ok(Some((metadata, _))) = crate::id3_fallback::read(path) {
+                return Ok(metadata);
+            }
             // Se o erro for de decodificação de texto, retornamos nosso erro customizado
             if e.to_string().contains("UTF-8") || e.to_string().contains("decoding") {
                 return Err(MetadataError::EncodingError);
             }
-            // Caso contrário, retornamos um metadata vazio baseado no nome do arquivo,
-            // permitindo que o usuário pelo menos veja o nome e tente sobrescrever.
-            return Ok(TrackMetadata {
-                title: path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .map(|s| s.to_string()),
-                ..Default::default()
-            });
+            return Err(MetadataError::ReadError(e.to_string()));
         }
     };
 
-    let tag = tagged_file
-        .primary_tag()
-        .ok_or(MetadataError::NoTagsFound)?;
+    let primary = tagged_file.primary_tag();
+    let tags = || primary.into_iter().chain(tagged_file.tags().iter());
     let duration_ms = tagged_file.properties().duration().as_millis() as u64;
 
     Ok(TrackMetadata {
-        title: tag.title().map(|s| s.to_string()),
-        artist: tag.artist().map(|s| s.to_string()),
-        album: tag.album().map(|s| s.to_string()),
-        track_number: tag.track(),
-        year: tag.year(),
-        genre: tag.genre().map(|s| s.to_string()),
+        title: tags()
+            .filter_map(|tag| tag.title())
+            .find(|s| !s.trim().is_empty())
+            .map(|s| s.to_string()),
+        artist: tags()
+            .filter_map(|tag| tag.artist())
+            .find(|s| !s.trim().is_empty())
+            .map(|s| s.to_string()),
+        album: tags()
+            .filter_map(|tag| tag.album())
+            .find(|s| !s.trim().is_empty())
+            .map(|s| s.to_string()),
+        track_number: tags().find_map(|tag| tag.track()),
+        year: tags().find_map(|tag| tag.year()),
+        genre: tags()
+            .filter_map(|tag| tag.genre())
+            .find(|s| !s.trim().is_empty())
+            .map(|s| s.to_string()),
         duration_ms: Some(duration_ms),
     })
 }
@@ -102,7 +108,15 @@ pub fn write_metadata(path: &Path, metadata: &TrackMetadata) -> Result<(), Metad
 
 /// Lê a capa incorporada na tag principal.
 pub fn read_cover(path: &Path) -> Result<Option<Vec<u8>>, MetadataError> {
-    let file = lofty::read_from_path(path).map_err(|e| MetadataError::ReadError(e.to_string()))?;
+    let file = match lofty::read_from_path(path) {
+        Ok(file) => file,
+        Err(error) => {
+            if let Ok(Some((_, cover))) = crate::id3_fallback::read(path) {
+                return Ok(cover);
+            }
+            return Err(MetadataError::ReadError(error.to_string()));
+        }
+    };
     Ok(file
         .primary_tag()
         .and_then(|tag| tag.pictures().first())

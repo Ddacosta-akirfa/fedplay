@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Valida os catálogos gettext e as mensagens literais da interface."""
+import gettext
+import re
+import string
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+messages = set()
+for source in (ROOT / "fedplay-ui/src").rglob("*.rs"):
+    text = source.read_text()
+    messages.update(re.findall(r'i18n::tr\(\s*"([^"]+)"', text))
+    messages.update(re.findall(r'i18n::action_label\(\s*&?\w+(?:\.\w+)*\s*,\s*"([^"]+)"', text))
+messages.update({
+    "Repeat off", "Repeat all tracks", "Repeat current track", "Shuffle enabled",
+    "Shuffle playback", "Favorite this track", "Remove from favorites",
+    "Move track up", "Move track down", "Previous section", "Next section",
+    "SMART PLAYLISTS", "MY PLAYLISTS", "Title", "Artist", "Album",
+})
+
+def fields(value):
+    return {field for _, field, _, _ in string.Formatter().parse(value) if field}
+
+with tempfile.TemporaryDirectory() as temp:
+    for language in ("en", "pt_BR"):
+        output = Path(temp) / (language + ".mo")
+        subprocess.run(["msgfmt", "--check", "-o", output, ROOT / "po" / (language + ".po")], check=True)
+        with output.open("rb") as file:
+            catalog = gettext.GNUTranslations(file)
+        missing = sorted(message for message in messages if message not in catalog._catalog)
+        if missing:
+            raise SystemExit(f"{language}: mensagens em falta: {missing}")
+        for key, value in catalog._catalog.items():
+            if isinstance(key, tuple):
+                key = key[0]
+            if key and fields(key) != fields(value):
+                raise SystemExit(f"{language}: parâmetros diferentes em {key!r}")
+        assert catalog.ngettext("{n} track", "{n} tracks", 1) != catalog.ngettext("{n} track", "{n} tracks", 2)
+        print(f"{language}: {len(messages)} mensagens verificadas")

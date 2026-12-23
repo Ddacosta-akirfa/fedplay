@@ -73,7 +73,7 @@ impl LibraryView {
         status.set_margin_start(16);
         status.set_margin_top(8);
         status.append(&gtk4::Image::from_icon_name("audio-volume-high-symbolic"));
-        let status_label = gtk4::Label::new(Some("Biblioteca local"));
+        let status_label = gtk4::Label::new(Some(&crate::i18n::tr("Local library")));
         status_label.add_css_class("section-caption");
         status.append(&status_label);
         body.append(&status);
@@ -86,7 +86,7 @@ impl LibraryView {
         panel.append(&gtk4::Image::from_icon_name("drive-harddisk-symbolic"));
         let storage = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         storage.set_hexpand(true);
-        let label = gtk4::Label::new(Some("Armazenamento local"));
+        let label = gtk4::Label::new(Some(&crate::i18n::tr("Local storage")));
         label.set_halign(gtk4::Align::Start);
         label.add_css_class("track-title");
         let count_label = gtk4::Label::new(None);
@@ -96,7 +96,7 @@ impl LibraryView {
         storage.append(&label);
         storage.append(&count_label);
         panel.append(&storage);
-        let import_button = gtk4::Button::with_label("Importar pasta");
+        let import_button = gtk4::Button::with_label(&crate::i18n::tr("Import folder"));
         import_button.add_css_class("pill");
         panel.append(&import_button);
         body.append(&panel);
@@ -138,21 +138,14 @@ impl LibraryView {
             .title
             .as_deref()
             .filter(|value| !value.trim().is_empty())
-            .unwrap_or("Faixa sem título");
+            .map(str::to_string)
+            .unwrap_or_else(|| track.display_title());
 
-        let artist = track
-            .metadata
-            .artist
-            .as_deref()
-            .unwrap_or("Artista desconhecido");
+        let artist = crate::i18n::artist_name(track.metadata.artist.as_deref().unwrap_or(""));
 
-        let album = track
-            .metadata
-            .album
-            .as_deref()
-            .unwrap_or("Álbum desconhecido");
+        let album = crate::i18n::album_name(track.metadata.album.as_deref().unwrap_or(""));
 
-        let title_label = gtk4::Label::new(Some(title));
+        let title_label = gtk4::Label::new(Some(&title));
         title_label.add_css_class("track-title");
         title_label.set_halign(gtk4::Align::Start);
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -194,6 +187,7 @@ impl LibraryView {
 
         let menu_button = gtk4::MenuButton::new();
         menu_button.set_icon_name("view-more-symbolic");
+        crate::i18n::action_label(&menu_button, "Track options");
         menu_button.add_css_class("flat");
         let popover = gtk4::Popover::new();
         let edit = gtk4::Button::with_label(&crate::i18n::tr("Edit Metadata"));
@@ -296,7 +290,7 @@ impl LibraryView {
             return;
         }
         self.count_label
-            .set_text(&format!("{} faixas na coleção", new_tracks.len()));
+            .set_text(&crate::i18n::tracks(new_tracks.len()));
         *self.all_tracks.borrow_mut() = new_tracks;
         let query = self.search.text().trim().to_lowercase();
         let filtered = self

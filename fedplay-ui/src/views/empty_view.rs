@@ -55,9 +55,9 @@ impl EmptyView {
         title.set_margin_bottom(6);
 
         // Subtítulo
-        let subtitle = gtk4::Label::new(Some(
-            "Adicione suas pastas de música ou arquivos MP3/M4A para começar.",
-        ));
+        let subtitle = gtk4::Label::new(Some(&crate::i18n::tr(
+            "Add music folders or MP3/M4A files to get started.",
+        )));
         subtitle.add_css_class("empty-subtitle");
         subtitle.set_justify(gtk4::Justification::Center);
         subtitle.set_wrap(true);
@@ -88,9 +88,9 @@ impl EmptyView {
         let tips_title = gtk4::Label::new(Some(&crate::i18n::tr("Fedplay tip")));
         tips_title.set_halign(gtk4::Align::Start);
         tips_title.add_css_class("title-4");
-        let tip = gtk4::Label::new(Some(
-            "Importa uma pasta para organizar as tuas músicas e editar os metadados.",
-        ));
+        let tip = gtk4::Label::new(Some(&crate::i18n::tr(
+            "Import a folder to organize your music and edit metadata.",
+        )));
         tip.set_wrap(true);
         tip.set_halign(gtk4::Align::Start);
         tip.add_css_class("dim-label");

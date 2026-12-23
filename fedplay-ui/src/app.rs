@@ -286,7 +286,7 @@ impl FedplayApp {
 
         let sidebar = Sidebar::new();
 
-        let title = adw::WindowTitle::new("Todas as Músicas", "0 faixas");
+        let title = adw::WindowTitle::new(&crate::i18n::tr("All Music"), &crate::i18n::tracks(0));
 
         // Cabeçalho com título dinâmico.
         let header = adw::HeaderBar::new();
@@ -358,10 +358,8 @@ impl FedplayApp {
 
     fn setup_shortcuts(&self, window: &adw::ApplicationWindow, bar: &Rc<PlayerBar>) {
         for (name, accelerator) in [
-            ("toggle-play", "space"),
             ("next-track", "<Control>Right"),
             ("previous-track", "<Control>Left"),
-            ("cycle-repeat", "r"),
         ] {
             let action = gtk4::gio::SimpleAction::new(name, None);
             let bar = Rc::clone(bar);
@@ -375,6 +373,40 @@ impl FedplayApp {
             self.app
                 .set_accels_for_action(&format!("win.{name}"), &[accelerator]);
         }
+        // As teclas simples só são tratadas fora de campos de texto.
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let parent = window.downgrade();
+        let bar = Rc::clone(bar);
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            if modifiers.intersects(
+                gtk4::gdk::ModifierType::CONTROL_MASK
+                    | gtk4::gdk::ModifierType::ALT_MASK
+                    | gtk4::gdk::ModifierType::SUPER_MASK
+                    | gtk4::gdk::ModifierType::SHIFT_MASK,
+            ) {
+                return glib::Propagation::Proceed;
+            }
+            let mut focus = parent
+                .upgrade()
+                .and_then(|w| gtk4::prelude::GtkWindowExt::focus(&w));
+            while let Some(widget) = focus {
+                if widget.is::<gtk4::Editable>()
+                    || widget.is::<gtk4::TextView>()
+                    || (key == gtk4::gdk::Key::space && widget.is::<gtk4::Button>())
+                {
+                    return glib::Propagation::Proceed;
+                }
+                focus = widget.parent();
+            }
+            match key {
+                gtk4::gdk::Key::space => bar.toggle_playback(),
+                gtk4::gdk::Key::r => bar.cycle_repeat(),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        window.add_controller(keys);
         let preferences = gtk4::gio::SimpleAction::new("preferences", None);
         let parent = window.clone();
         preferences.connect_activate(move |_, _| show_preferences(&parent));
@@ -387,7 +419,7 @@ impl FedplayApp {
         // Menu principal.
         let menu_button = gtk4::MenuButton::new();
         menu_button.set_icon_name("open-menu-symbolic");
-        menu_button.set_tooltip_text(Some(&crate::i18n::tr("Main menu")));
+        crate::i18n::action_label(&menu_button, "Main menu");
         menu_button.add_css_class("flat");
 
         let menu = gtk4::gio::Menu::new();
@@ -477,7 +509,7 @@ impl FedplayApp {
         });
         let search_button = gtk4::ToggleButton::new();
         search_button.set_icon_name("system-search-symbolic");
-        search_button.set_tooltip_text(Some(&crate::i18n::tr("Search music")));
+        crate::i18n::action_label(&search_button, "Search music");
         search_button.add_css_class("flat");
         let search_view = Rc::clone(&library_view);
         let search_stack = stack.clone();
@@ -529,6 +561,14 @@ impl FedplayApp {
         navigation.add_css_class("linked");
         for (icon, offset) in [("go-previous-symbolic", -1), ("go-next-symbolic", 1)] {
             let button = gtk4::Button::from_icon_name(icon);
+            crate::i18n::action_label(
+                &button,
+                if offset < 0 {
+                    "Previous section"
+                } else {
+                    "Next section"
+                },
+            );
             let list = sidebar.list_box.clone();
             button.connect_clicked(move |_| {
                 let index = list.selected_row().map_or(0, |row| row.index());
@@ -561,7 +601,7 @@ impl FedplayApp {
 
         let sort_button = gtk4::MenuButton::new();
         sort_button.set_icon_name("view-sort-ascending-symbolic");
-        sort_button.set_tooltip_text(Some(&crate::i18n::tr("Sort music")));
+        crate::i18n::action_label(&sort_button, "Sort music");
         let sort_menu = gtk4::gio::Menu::new();
         for (name, label, field) in [
             ("sort-title", "Title", 0u8),
@@ -621,7 +661,7 @@ impl FedplayApp {
         let import_folder_button = gtk4::Button::from_icon_name("folder-open-symbolic");
 
         import_folder_button.add_css_class("flat");
-        import_folder_button.set_tooltip_text(Some(&crate::i18n::tr("Import music folder")));
+        crate::i18n::action_label(&import_folder_button, "Import music folder");
 
         header.pack_end(&import_folder_button);
 
@@ -661,7 +701,7 @@ impl FedplayApp {
                         "library"
                     });
                     navigation_title.set_title(&crate::i18n::tr("All Music"));
-                    navigation_title.set_subtitle(&format!("{} faixas", tracks.len()));
+                    navigation_title.set_subtitle(&crate::i18n::tracks(tracks.len()));
                 }
                 1 => {
                     let count = tracks
@@ -672,7 +712,11 @@ impl FedplayApp {
                     artists_view.set_tracks(tracks);
                     navigation_stack.set_visible_child_name("artists");
                     navigation_title.set_title(&crate::i18n::tr("Artists"));
-                    navigation_title.set_subtitle(&format!("{count} artistas"));
+                    navigation_title.set_subtitle(&crate::i18n::count(
+                        count,
+                        "{n} artist",
+                        "{n} artists",
+                    ));
                 }
                 2 => {
                     let count = tracks
@@ -683,7 +727,11 @@ impl FedplayApp {
                     albums_view.set_tracks(tracks);
                     navigation_stack.set_visible_child_name("albums");
                     navigation_title.set_title(&crate::i18n::tr("Albums"));
-                    navigation_title.set_subtitle(&format!("{count} álbuns"));
+                    navigation_title.set_subtitle(&crate::i18n::count(
+                        count,
+                        "{n} album",
+                        "{n} albums",
+                    ));
                 }
                 3 => {
                     navigation_stack.set_visible_child_name("playlists");
@@ -720,11 +768,34 @@ impl FedplayApp {
                     let count = tracks.len();
                     initial_queue.borrow_mut().replace_tracks(tracks.clone());
                     initial_view.set_tracks(tracks);
+                    let repair_view = Rc::clone(&initial_view);
+                    let repair_queue = Rc::clone(&initial_queue);
+                    crate::background::run(
+                        || {
+                            let database =
+                                Database::new(database_path()?).map_err(|e| e.to_string())?;
+                            let manager = LibraryManager::new(database);
+                            let changed =
+                                manager.repair_legacy_library().map_err(|e| e.to_string())?;
+                            if changed == 0 {
+                                return Ok(None);
+                            }
+                            manager.get_tracks().map(Some).map_err(|e| e.to_string())
+                        },
+                        move |result| match result {
+                            Ok(Some(tracks)) => {
+                                repair_queue.borrow_mut().replace_tracks(tracks.clone());
+                                repair_view.set_tracks(tracks);
+                            }
+                            Ok(None) => {}
+                            Err(error) => eprintln!("Erro ao recuperar biblioteca: {error}"),
+                        },
+                    );
                     if matches!(
                         initial_stack.visible_child_name().as_deref(),
                         Some("empty" | "library")
                     ) {
-                        initial_title.set_subtitle(&format!("{count} faixas"));
+                        initial_title.set_subtitle(&crate::i18n::tracks(count));
                         initial_stack.set_visible_child_name(if count == 0 {
                             "empty"
                         } else {
@@ -881,7 +952,7 @@ impl FedplayApp {
         split_view.set_sidebar(Some(&sidebar_page));
 
         let content_page = adw::NavigationPage::builder()
-            .title("Biblioteca")
+            .title(crate::i18n::tr("Library"))
             .child(content)
             .build();
 
@@ -905,7 +976,7 @@ impl FedplayApp {
     ) {
         let button = gtk4::Button::from_icon_name("list-add-symbolic");
         button.add_css_class("flat");
-        button.set_tooltip_text(Some(&crate::i18n::tr("Add audio file")));
+        crate::i18n::action_label(&button, "Add audio file");
         let window = window.clone();
         let library = Arc::clone(&self.library);
         let queue = Rc::clone(&self.playback_queue);
@@ -958,11 +1029,11 @@ impl FedplayApp {
     ) {
         let edit_button = gtk4::Button::from_icon_name("document-edit-symbolic");
         edit_button.add_css_class("flat");
-        edit_button.set_tooltip_text(Some(&crate::i18n::tr("Edit selected track metadata")));
+        crate::i18n::action_label(&edit_button, "Edit selected track metadata");
         let undo_button = gtk4::Button::from_icon_name("edit-undo-symbolic");
         let redo_button = gtk4::Button::from_icon_name("edit-redo-symbolic");
-        undo_button.set_tooltip_text(Some(&crate::i18n::tr("Undo metadata edit")));
-        redo_button.set_tooltip_text(Some(&crate::i18n::tr("Redo metadata edit")));
+        crate::i18n::action_label(&undo_button, "Undo metadata edit");
+        crate::i18n::action_label(&redo_button, "Redo metadata edit");
         undo_button.set_sensitive(false);
         redo_button.set_sensitive(false);
         header.pack_end(&edit_button);
@@ -984,7 +1055,7 @@ impl FedplayApp {
                 .get_selected_track()
                 .or_else(|| player.get_current_track())
             else {
-                show_toast(&toast, "Nenhuma faixa selecionada para editar");
+                show_toast(&toast, &crate::i18n::tr("No track selected for editing"));
                 return;
             };
             let path = track.path.clone();
@@ -1013,7 +1084,7 @@ impl FedplayApp {
                         undo.set_sensitive(true);
                         redo.set_sensitive(false);
                         refresh_edited_track(&updated, &library, &queue, &view, &player, &toast);
-                        show_toast(&toast, "Metadados guardados com sucesso");
+                        show_toast(&toast, &crate::i18n::tr("Metadata saved successfully"));
                     });
                     let dialog = TagEditorDialog::new(&track, on_saved);
                     dialog.widget.set_transient_for(Some(&parent));
@@ -1076,7 +1147,11 @@ impl FedplayApp {
                                 }
                             }
                             Err(error) => {
-                                show_toast(&toast, &format!("Erro ao alterar metadados: {error}"));
+                                show_toast(
+                                    &toast,
+                                    &crate::i18n::tr("Could not change metadata: {error}")
+                                        .replace("{error}", &error.to_string()),
+                                );
                                 if is_undo {
                                     history.undo.push((before, after));
                                 } else {
@@ -1143,7 +1218,7 @@ fn apply_color_scheme(scheme: &str) {
 
 fn show_preferences(parent: &adw::ApplicationWindow) {
     let window = adw::PreferencesWindow::builder()
-        .title("Preferências")
+        .title(crate::i18n::tr("Preferences"))
         .transient_for(parent)
         .modal(true)
         .build();
@@ -1152,7 +1227,11 @@ fn show_preferences(parent: &adw::ApplicationWindow) {
     group.set_title(&crate::i18n::tr("Appearance"));
     let row = adw::ComboRow::new();
     row.set_title(&crate::i18n::tr("Theme"));
-    let choices = gtk4::StringList::new(&["Sistema", "Claro", "Escuro"]);
+    let choices = gtk4::StringList::new(&[
+        &crate::i18n::tr("System"),
+        &crate::i18n::tr("Light"),
+        &crate::i18n::tr("Dark"),
+    ]);
     row.set_model(Some(&choices));
     row.set_selected(match read_color_scheme().as_str() {
         "light" => 1,
@@ -1221,7 +1300,8 @@ fn refresh_edited_track(
             }
             Err(error) => show_toast(
                 &toast,
-                &format!("Não foi possível atualizar a biblioteca: {error}"),
+                &crate::i18n::tr("Could not update the library: {error}")
+                    .replace("{error}", &error),
             ),
         },
     );
@@ -1236,7 +1316,7 @@ fn start_directory_import(
     stack: gtk4::Stack,
     title: adw::WindowTitle,
 ) {
-    show_toast(&toast_overlay, "A importar músicas...");
+    show_toast(&toast_overlay, &crate::i18n::tr("Importing music…"));
 
     let (sender, receiver) = mpsc::channel();
 
@@ -1271,17 +1351,19 @@ fn start_directory_import(
                 library_view.set_tracks(tracks);
 
                 // Actualizar a contagem do cabeçalho.
-                title.set_subtitle(&format!("{count} faixas"));
+                title.set_subtitle(&crate::i18n::tracks(count));
 
                 // Mostrar a view adequada.
                 stack.set_visible_child_name(if count == 0 { "empty" } else { "library" });
 
                 show_toast(
                     &toast_overlay,
-                    &format!(
-                        "Importação concluída: {} encontradas, {} adicionadas, {} atualizadas.",
-                        summary.tracks_found, summary.tracks_added, summary.tracks_updated,
-                    ),
+                    &crate::i18n::tr(
+                        "Import complete: {found} found, {added} added, {updated} updated.",
+                    )
+                    .replace("{found}", &summary.tracks_found.to_string())
+                    .replace("{added}", &summary.tracks_added.to_string())
+                    .replace("{updated}", &summary.tracks_updated.to_string()),
                 );
 
                 ControlFlow::Break
@@ -1292,7 +1374,7 @@ fn start_directory_import(
 
                 show_toast(
                     &toast_overlay,
-                    &format!("Erro ao importar músicas: {error}"),
+                    &crate::i18n::tr("Could not import music: {error}").replace("{error}", &error),
                 );
 
                 ControlFlow::Break
@@ -1303,7 +1385,7 @@ fn start_directory_import(
             Err(mpsc::TryRecvError::Disconnected) => {
                 show_toast(
                     &toast_overlay,
-                    "A importação foi interrompida inesperadamente.",
+                    &crate::i18n::tr("Import was interrupted unexpectedly."),
                 );
 
                 ControlFlow::Break
@@ -1364,7 +1446,10 @@ fn open_folder_import_dialog(
             };
 
             let Some(path) = folder.path() else {
-                show_toast(&toast_overlay, "Não foi possível obter o caminho da pasta.");
+                show_toast(
+                    &toast_overlay,
+                    &crate::i18n::tr("Could not get the folder path."),
+                );
                 return;
             };
 

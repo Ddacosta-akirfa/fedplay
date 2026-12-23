@@ -4,6 +4,7 @@
 //! independentes de UI e backend de áudio.
 
 pub mod database;
+mod id3_fallback;
 pub mod library;
 pub mod metadata;
 pub mod player;

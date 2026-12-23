@@ -112,3 +112,10 @@
 }
 .status-dot { color: #4691f2; }
 .sound-sidebar .sound-panel { border-radius: 12px; }
+
+/* Mantém o foco do teclado visível nos controlos personalizados. */
+button:focus-visible, row:focus-visible, scale:focus-visible,
+entry:focus-visible, searchentry:focus-visible {
+  outline: 2px solid @accent_color;
+  outline-offset: 2px;
+}

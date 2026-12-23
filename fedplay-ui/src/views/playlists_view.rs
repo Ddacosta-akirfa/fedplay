@@ -64,7 +64,7 @@ impl PlaylistsView {
         let create_view = view.clone();
         create.connect_clicked(move |_| {
             let view = create_view.clone();
-            name_dialog("Nova playlist", "", move |name| {
+            name_dialog(&crate::i18n::tr("New playlist"), "", move |name| {
                 let name = name.to_owned();
                 let view = view.clone();
                 crate::background::library(
@@ -145,7 +145,7 @@ impl PlaylistsView {
         for playlist in playlists {
             let smart = playlist.system_key.is_some();
             let row = adw::ActionRow::new();
-            row.set_title(&glib_escape(&playlist.name));
+            row.set_title(&glib_escape(&playlist_title(&playlist)));
             row.set_activatable(true);
             let icon = match playlist.system_key.as_deref() {
                 Some("favorites") => "starred-symbolic",
@@ -155,11 +155,11 @@ impl PlaylistsView {
             };
             row.add_prefix(&gtk4::Image::from_icon_name(icon));
             if previous_smart != Some(smart) {
-                let label = gtk4::Label::new(Some(if smart {
-                    "PLAYLISTS INTELIGENTES"
+                let label = gtk4::Label::new(Some(&crate::i18n::tr(if smart {
+                    "SMART PLAYLISTS"
                 } else {
-                    "MINHAS LISTAS"
-                }));
+                    "MY PLAYLISTS"
+                })));
                 label.add_css_class("section-caption");
                 label.set_halign(gtk4::Align::Start);
                 label.set_margin_top(12);
@@ -212,7 +212,7 @@ impl PlaylistsView {
             88,
             false,
         ));
-        let title = gtk4::Label::new(Some(&playlist.name));
+        let title = gtk4::Label::new(Some(&playlist_title(&playlist)));
         title.add_css_class("hero-title");
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_hexpand(true);
@@ -220,14 +220,14 @@ impl PlaylistsView {
         header.append(&title);
         if playlist.system_key.is_none() {
             let rename = gtk4::Button::from_icon_name("document-edit-symbolic");
-            rename.set_tooltip_text(Some(&crate::i18n::tr("Rename")));
+            crate::i18n::action_label(&rename, "Rename");
             let view = self.clone();
             let item = playlist.clone();
             rename.connect_clicked(move |_| {
                 let view = view.clone();
                 let item = item.clone();
                 let name = item.name.clone();
-                name_dialog("Renomear playlist", &name, move |name| {
+                name_dialog(&crate::i18n::tr("Rename playlist"), &name, move |name| {
                     let name = name.to_owned();
                     let id = item.id;
                     let view = view.clone();
@@ -248,7 +248,7 @@ impl PlaylistsView {
             });
             header.append(&rename);
             let delete = gtk4::Button::from_icon_name("user-trash-symbolic");
-            delete.set_tooltip_text(Some(&crate::i18n::tr("Delete playlist")));
+            crate::i18n::action_label(&delete, "Delete playlist");
             let view = self.clone();
             let id = playlist.id;
             delete.connect_clicked(move |_| {
@@ -257,8 +257,8 @@ impl PlaylistsView {
                     Some(&crate::i18n::tr("Delete playlist?")),
                     None,
                 );
-                dialog.add_response("cancel", "Cancelar");
-                dialog.add_response("delete", "Excluir");
+                dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
+                dialog.add_response("delete", &crate::i18n::tr("Delete"));
                 dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
                 let view = view.clone();
                 dialog.connect_response(None, move |_, response| {
@@ -279,14 +279,14 @@ impl PlaylistsView {
             });
             header.append(&delete);
             let add = gtk4::Button::from_icon_name("list-add-symbolic");
-            add.set_tooltip_text(Some(&crate::i18n::tr("Add track")));
+            crate::i18n::action_label(&add, "Add track");
             let view = self.clone();
             let item = playlist.clone();
             add.connect_clicked(move |_| view.choose_track(item.clone()));
             header.append(&add);
         }
         let export = gtk4::Button::from_icon_name("document-save-symbolic");
-        export.set_tooltip_text(Some(&crate::i18n::tr("Export M3U8")));
+        crate::i18n::action_label(&export, "Export M3U8");
         let item = playlist.clone();
         export.connect_clicked(move |_| {
             let dialog = gtk4::FileDialog::new();
@@ -313,7 +313,7 @@ impl PlaylistsView {
         header.append(&export);
         let play = gtk4::Button::from_icon_name("media-playback-start-symbolic");
         play.add_css_class("suggested-action");
-        play.set_tooltip_text(Some("Reproduzir"));
+        crate::i18n::action_label(&play, "Play");
         let play_fn = Rc::clone(&self.activation);
         let play_tracks = tracks.clone();
         play.connect_clicked(move |_| {
@@ -324,7 +324,7 @@ impl PlaylistsView {
         });
         header.append(&play);
         self.detail.append(&header);
-        let count = gtk4::Label::new(Some(&format!("{} faixas", tracks.len())));
+        let count = gtk4::Label::new(Some(&crate::i18n::tracks(tracks.len())));
         count.add_css_class("dim-label");
         count.set_halign(gtk4::Align::Start);
         self.detail.append(&count);
@@ -335,13 +335,13 @@ impl PlaylistsView {
         let number = gtk4::Label::new(Some("#"));
         number.set_width_chars(3);
         columns.append(&number);
-        let title = column("TÍTULO", 16, true);
+        let title = column(&crate::i18n::tr("TITLE"), 16, true);
         title.set_hexpand(true);
         columns.append(&title);
-        columns.append(&column("ARTISTA", 12, false));
-        columns.append(&column("ÁLBUM", 13, false));
-        columns.append(&gtk4::Label::new(Some("TEMPO")));
-        columns.append(&gtk4::Label::new(Some("FORMATO")));
+        columns.append(&column(&crate::i18n::tr("ARTIST"), 12, false));
+        columns.append(&column(&crate::i18n::tr("ALBUM"), 13, false));
+        columns.append(&gtk4::Label::new(Some(&crate::i18n::tr("TIME"))));
+        columns.append(&gtk4::Label::new(Some(&crate::i18n::tr("FORMAT"))));
         self.detail.append(&columns);
         let list = gtk4::ListBox::new();
         list.add_css_class("sound-list");
@@ -403,6 +403,14 @@ impl PlaylistsView {
                 if playlist.system_key.is_none() {
                     for (icon, offset) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1)] {
                         let button = gtk4::Button::from_icon_name(icon);
+                        crate::i18n::action_label(
+                            &button,
+                            if offset < 0 {
+                                "Move track up"
+                            } else {
+                                "Move track down"
+                            },
+                        );
                         button.set_valign(gtk4::Align::Center);
                         button.set_sensitive(
                             index
@@ -440,6 +448,7 @@ impl PlaylistsView {
                         tools.append(&button);
                     }
                     let remove = gtk4::Button::from_icon_name("list-remove-symbolic");
+                    crate::i18n::action_label(&remove, "Remove track from playlist");
                     remove.set_valign(gtk4::Align::Center);
                     let view = view.clone();
                     let item = playlist.clone();
@@ -554,6 +563,15 @@ fn column(text: &str, width: i32, title: bool) -> gtk4::Label {
     label
 }
 
+fn playlist_title(playlist: &Playlist) -> String {
+    match playlist.system_key.as_deref() {
+        Some("favorites") => crate::i18n::tr("Favorites").to_string(),
+        Some("recent") => crate::i18n::tr("Recently played").to_string(),
+        Some("most_played") => crate::i18n::tr("Most played").to_string(),
+        _ => playlist.name.clone(),
+    }
+}
+
 fn glib_escape(value: &str) -> String {
     gtk4::glib::markup_escape_text(value).to_string()
 }
@@ -563,6 +581,9 @@ fn name_dialog(title: &str, initial: &str, callback: impl Fn(&str) + 'static) {
     dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
     dialog.add_response("save", &crate::i18n::tr("Save"));
     let entry = gtk4::Entry::new();
+    entry.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
+        "Playlist name",
+    ))]);
     entry.set_text(initial);
     dialog.set_extra_child(Some(&entry));
     dialog.connect_response(None, move |_, response| {

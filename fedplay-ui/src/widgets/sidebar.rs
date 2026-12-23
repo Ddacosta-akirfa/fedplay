@@ -36,12 +36,15 @@ impl Sidebar {
         header_box.append(&logo_label);
 
         let search = gtk4::SearchEntry::new();
-        search.set_placeholder_text(Some("Buscar na biblioteca"));
+        search.set_placeholder_text(Some(&crate::i18n::tr("Search the library")));
+        search.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
+            "Search the library",
+        ))]);
         search.set_margin_start(12);
         search.set_margin_end(12);
         search.set_margin_top(8);
         search.set_margin_bottom(16);
-        let collection_label = gtk4::Label::new(Some("COLEÇÃO"));
+        let collection_label = gtk4::Label::new(Some(&crate::i18n::tr("COLLECTION")));
         collection_label.add_css_class("section-caption");
         collection_label.set_halign(gtk4::Align::Start);
         collection_label.set_margin_start(20);
@@ -104,7 +107,7 @@ impl Sidebar {
         status_title.append(&indicator);
         status_title.append(&gtk4::Label::new(Some("Fedplay Audio")));
         status.append(&status_title);
-        let status_subtitle = gtk4::Label::new(Some("Biblioteca local"));
+        let status_subtitle = gtk4::Label::new(Some(&crate::i18n::tr("Local library")));
         status_subtitle.add_css_class("dim-label");
         status_subtitle.add_css_class("caption");
         status_subtitle.set_halign(gtk4::Align::Start);

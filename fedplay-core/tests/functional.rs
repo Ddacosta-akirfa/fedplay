@@ -126,3 +126,131 @@ fn database_and_m3u8_survive_reopening() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn aliases_and_legacy_metadata_are_repaired_without_losing_links() {
+    let dir = std::env::temp_dir().join(format!("fedplay-repair-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("song.mp3");
+    std::fs::copy(fixture("tone-8k.mp3"), &path).unwrap();
+    let metadata = TrackMetadata {
+        title: Some("Título real".into()),
+        artist: Some("Artista real".into()),
+        album: Some("Álbum real".into()),
+        genre: Some("Jazz".into()),
+        ..Default::default()
+    };
+    write_metadata(&path, &metadata).unwrap();
+    let manager = LibraryManager::new(Database::new(":memory:").unwrap());
+    let alias = dir.join(".").join("song.mp3");
+    assert_eq!(
+        manager.import_paths(&[&path, &alias]).unwrap().tracks_added,
+        1
+    );
+    let track = manager.get_tracks().unwrap().remove(0);
+    assert_eq!(track.metadata.title, metadata.title);
+    let playlist = manager.create_playlist("Teste").unwrap();
+    let connection = manager.database().connection();
+    // Um caminho alternativo válido para o mesmo ficheiro.
+    let legacy = alias.to_string_lossy().into_owned();
+    connection
+        .execute(
+            "INSERT INTO tracks (path, artist_id, album_id, title, created_at, updated_at)
+         SELECT ?1, artist_id, album_id, 'Errado', 0, 0 FROM tracks WHERE id = ?2",
+            rusqlite::params![legacy, track.id as i64],
+        )
+        .unwrap();
+    let duplicate = connection.last_insert_rowid();
+    manager
+        .add_playlist_track(playlist, duplicate as u64)
+        .unwrap();
+    manager.set_favorite(duplicate as u64, true).unwrap();
+    manager.record_play(duplicate as u64).unwrap();
+    connection
+        .execute(
+            "UPDATE tracks SET title = 'Errado', genre = NULL WHERE id = ?1",
+            [track.id as i64],
+        )
+        .unwrap();
+    assert!(manager.repair_legacy_library().unwrap() > 0);
+    let tracks = manager.get_tracks().unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].metadata.title, metadata.title);
+    assert_eq!(tracks[0].metadata.genre, metadata.genre);
+    assert!(manager.is_favorite(track.id).unwrap());
+    let history_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM playback_history WHERE track_id = ?1",
+            [track.id as i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(history_count, 1);
+    let playlist = manager
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == playlist)
+        .unwrap();
+    assert_eq!(manager.playlist_tracks(&playlist).unwrap()[0].id, track.id);
+    assert_eq!(manager.repair_legacy_library().unwrap(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reads_fields_from_secondary_tags() {
+    use lofty::{Accessor, AudioFile, Tag, TagType, TaggedFileExt};
+    let path = std::env::temp_dir().join(format!("fedplay-secondary-{}.mp3", std::process::id()));
+    std::fs::copy(fixture("tone-8k.mp3"), &path).unwrap();
+    let mut file = lofty::read_from_path(&path).unwrap();
+    let mut primary = Tag::new(TagType::Id3v2);
+    primary.set_title("Título principal".into());
+    let mut secondary = Tag::new(TagType::Id3v1);
+    secondary.set_artist("Artista secundario".into());
+    file.insert_tag(primary);
+    file.insert_tag(secondary);
+    file.save_to_path(&path).unwrap();
+    let metadata = read_metadata(&path).unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Título principal"));
+    assert_eq!(metadata.artist.as_deref(), Some("Artista secundario"));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn recovers_metadata_and_cover_from_malformed_id3_text() {
+    fn syncsafe(n: usize) -> [u8; 4] {
+        [
+            ((n >> 21) & 127) as u8,
+            ((n >> 14) & 127) as u8,
+            ((n >> 7) & 127) as u8,
+            (n & 127) as u8,
+        ]
+    }
+    fn frame(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(id);
+        out.extend_from_slice(&syncsafe(data.len()));
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(data);
+        out
+    }
+    let mut frames = frame(b"TIT2", b"\x03Mockingbird");
+    frames.extend(frame(b"TPE1", b"\x03Eminem"));
+    frames.extend(frame(b"TALB", b"\x03Curtain Call: The Hits"));
+    let image = std::fs::read(fixture("cover.png")).unwrap();
+    let mut picture = b"\x03image/png\0\x03\xff\0".to_vec();
+    picture.extend_from_slice(&image);
+    frames.extend(frame(b"APIC", &picture));
+    let mut bytes = b"ID3\x04\0\0".to_vec();
+    bytes.extend_from_slice(&syncsafe(frames.len()));
+    bytes.extend(frames);
+    bytes.extend(std::fs::read(fixture("tone-8k.mp3")).unwrap());
+    let path = std::env::temp_dir().join(format!("fedplay-malformed-{}.mp3", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    assert!(lofty::read_from_path(&path).is_err());
+    let metadata = read_metadata(&path).unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Mockingbird"));
+    assert_eq!(metadata.artist.as_deref(), Some("Eminem"));
+    assert_eq!(read_cover(&path).unwrap().unwrap(), image);
+    std::fs::remove_file(path).unwrap();
+}

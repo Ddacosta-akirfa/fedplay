@@ -21,7 +21,7 @@ impl TagEditorDialog {
     pub fn new(track: &Track, on_saved: Rc<dyn Fn(Track) + 'static>) -> Self {
         // Janela principal do diálogo.
         let window = adw::Window::builder()
-            .title("Editar Metadados")
+            .title(crate::i18n::tr("Edit Metadata"))
             .default_width(500)
             .default_height(600)
             .modal(true)
@@ -47,7 +47,7 @@ impl TagEditorDialog {
         let header = adw::HeaderBar::new();
 
         let cancel_button = gtk4::Button::with_label(&crate::i18n::tr("Cancel"));
-        cancel_button.set_tooltip_text(Some("Cancelar a edição"));
+        cancel_button.set_tooltip_text(Some(&crate::i18n::tr("Cancel editing")));
 
         let window_for_cancel = window.clone();
 
@@ -57,12 +57,12 @@ impl TagEditorDialog {
 
         header.pack_start(&cancel_button);
 
-        let window_title = adw::WindowTitle::new("Editar Metadados", "");
+        let window_title = adw::WindowTitle::new(&crate::i18n::tr("Edit Metadata"), "");
         header.set_title_widget(Some(&window_title));
 
         let save_button = gtk4::Button::with_label(&crate::i18n::tr("Save"));
         save_button.add_css_class("suggested-action");
-        save_button.set_tooltip_text(Some("Guardar os metadados"));
+        save_button.set_tooltip_text(Some(&crate::i18n::tr("Save metadata")));
 
         header.pack_end(&save_button);
 
@@ -80,11 +80,11 @@ impl TagEditorDialog {
         cover_image.set_pixel_size(150);
         cover_image.add_css_class("card");
         cover_image.set_accessible_role(gtk4::AccessibleRole::Img);
-        cover_image.set_tooltip_text(Some("Capa do álbum"));
+        cover_image.set_tooltip_text(Some(&crate::i18n::tr("Album cover")));
 
         let change_cover_button = gtk4::Button::with_label(&crate::i18n::tr("Change cover"));
         change_cover_button.add_css_class("pill");
-        change_cover_button.set_tooltip_text(Some("Selecionar uma imagem JPEG ou PNG"));
+        change_cover_button.set_tooltip_text(Some(&crate::i18n::tr("Select a JPEG or PNG image")));
         let pending_cover: Rc<RefCell<Option<Vec<u8>>>> = Rc::default();
         crate::artwork::request(&cover_image, &track.path, 150, true);
         let error_label = gtk4::Label::new(None);
@@ -98,7 +98,7 @@ impl TagEditorDialog {
             let dialog = gtk4::FileDialog::new();
             dialog.set_title(&crate::i18n::tr("Select cover"));
             let filter = gtk4::FileFilter::new();
-            filter.set_name(Some("JPEG e PNG"));
+            filter.set_name(Some(&crate::i18n::tr("JPEG and PNG")));
             filter.add_mime_type("image/jpeg");
             filter.add_mime_type("image/png");
             dialog.set_default_filter(Some(&filter));
@@ -115,19 +115,19 @@ impl TagEditorDialog {
                         return;
                     };
                     if info.len() > 5 * 1024 * 1024 {
-                        error.set_text("A imagem excede 5 MB.");
+                        error.set_text(&crate::i18n::tr("The image exceeds 5 MB."));
                         return;
                     }
                     let Ok(bytes) = std::fs::read(path) else {
-                        error.set_text("Não foi possível ler a imagem.");
+                        error.set_text(&crate::i18n::tr("Could not read the image."));
                         return;
                     };
                     if !(bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"\x89PNG")) {
-                        error.set_text("Seleciona uma imagem JPEG ou PNG.");
+                        error.set_text(&crate::i18n::tr("Select a JPEG or PNG image."));
                         return;
                     }
                     let Some(pixbuf) = decode_image(&bytes) else {
-                        error.set_text("Imagem inválida.");
+                        error.set_text(&crate::i18n::tr("Invalid image."));
                         return;
                     };
                     let Some(scaled) =
@@ -139,7 +139,7 @@ impl TagEditorDialog {
                         return;
                     };
                     if output.len() > 5 * 1024 * 1024 {
-                        error.set_text("A capa redimensionada excede 5 MB.");
+                        error.set_text(&crate::i18n::tr("The resized cover exceeds 5 MB."));
                         return;
                     }
                     preview.set_from_pixbuf(Some(&scaled));
@@ -206,6 +206,9 @@ impl TagEditorDialog {
 
         let track_number_adjustment = gtk4::Adjustment::new(0.0, 0.0, 999.0, 1.0, 10.0, 0.0);
         let track_number_spin = gtk4::SpinButton::new(Some(&track_number_adjustment), 1.0, 0);
+        track_number_spin.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
+            "Track number",
+        ))]);
         track_number_spin.set_numeric(true);
         track_number_spin.set_value(current_meta.track_number.unwrap_or(0) as f64);
         let number_row = adw::ActionRow::new();
@@ -215,6 +218,7 @@ impl TagEditorDialog {
 
         let year_adjustment = gtk4::Adjustment::new(0.0, 0.0, 9999.0, 1.0, 10.0, 0.0);
         let year_spin = gtk4::SpinButton::new(Some(&year_adjustment), 1.0, 0);
+        year_spin.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr("Year"))]);
         year_spin.set_numeric(true);
         year_spin.set_value(current_meta.year.unwrap_or(0) as f64);
         let year_row = adw::ActionRow::new();
@@ -232,12 +236,12 @@ impl TagEditorDialog {
             .path
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("Ficheiro desconhecido");
+            .unwrap_or("Unknown file");
 
         let file_size = std::fs::metadata(&track.path)
             .ok()
             .map(|metadata| format_file_size(metadata.len()))
-            .unwrap_or_else(|| "Tamanho desconhecido".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Unknown size").to_string());
 
         let file_info = gtk4::Label::new(Some(&format!(
             "{file_name} · {file_size}\n{}",
@@ -313,7 +317,10 @@ impl TagEditorDialog {
                         window.close();
                     }
                     Err(message) => {
-                        error.set_text(&format!("Erro ao guardar: {message}"));
+                        error.set_text(
+                            &crate::i18n::tr("Could not save: {message}")
+                                .replace("{message}", &message),
+                        );
                         button.set_sensitive(true);
                     }
                 },

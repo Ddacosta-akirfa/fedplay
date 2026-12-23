@@ -1,18 +1,41 @@
 msgid ""
-msgstr ""
-"Content-Type: text/plain; charset=UTF-8\n"
+msgstr "Project-Id-Version: Fedplay 0.1\nPO-Revision-Date: 2026-12-23 00:00+0000\nLast-Translator: Fedplay contributors\nLanguage-Team: en\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nLanguage: en\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 
-msgid "Add track"
-msgstr "Add track"
+msgid "ALBUM"
+msgstr "ALBUM"
+
+msgid "ARTIST"
+msgstr "ARTIST"
+
+msgid "Add"
+msgstr "Add"
+
+msgid "Add Music Folder"
+msgstr "Add Music Folder"
 
 msgid "Add audio file"
 msgstr "Add audio file"
 
-msgid "Change cover"
-msgstr "Change cover"
+msgid "Add music folders or MP3/M4A files to get started."
+msgstr "Add music folders or MP3/M4A files to get started."
 
-msgid "Year"
-msgstr "Year"
+msgid "Add track"
+msgstr "Add track"
+
+msgid "Album"
+msgstr "Album"
+
+msgid "Album cover"
+msgstr "Album cover"
+
+msgid "Albums"
+msgstr "Albums"
+
+msgid "Albums in the collection"
+msgstr "Albums in the collection"
+
+msgid "All Music"
+msgstr "All Music"
 
 msgid "Appearance"
 msgstr "Appearance"
@@ -20,23 +43,44 @@ msgstr "Appearance"
 msgid "Artist"
 msgstr "Artist"
 
-msgid "Unknown artist"
-msgstr "Unknown artist"
-
 msgid "Artists"
 msgstr "Artists"
 
-msgid "Search title, artist, album or genre"
-msgstr "Search title, artist, album or genre"
+msgid "Artists in the library"
+msgstr "Artists in the library"
+
+msgid "Back"
+msgstr "Back"
+
+msgid "COLLECTION"
+msgstr "COLLECTION"
 
 msgid "Cancel"
 msgstr "Cancel"
 
-msgid "Light"
-msgstr "Light"
+msgid "Cancel editing"
+msgstr "Cancel editing"
 
-msgid "Undo metadata edit"
-msgstr "Undo metadata edit"
+msgid "Change cover"
+msgstr "Change cover"
+
+msgid "Could not get the folder path."
+msgstr "Could not get the folder path."
+
+msgid "Could not read the image."
+msgstr "Could not read the image."
+
+msgid "Dark"
+msgstr "Dark"
+
+msgid "Delete"
+msgstr "Delete"
+
+msgid "Delete playlist"
+msgstr "Delete playlist"
+
+msgid "Delete playlist?"
+msgstr "Delete playlist?"
 
 msgid "Edit Metadata"
 msgstr "Edit Metadata"
@@ -44,26 +88,26 @@ msgstr "Edit Metadata"
 msgid "Edit selected track metadata"
 msgstr "Edit selected track metadata"
 
-msgid "Dark"
-msgstr "Dark"
-
-msgid "Delete playlist"
-msgstr "Delete playlist"
+msgid "Error saving: {message}"
+msgstr "Error saving: {message}"
 
 msgid "Export M3U8"
 msgstr "Export M3U8"
 
-msgid "Previous track"
-msgstr "Previous track"
+msgid "Export M3U8 playlist"
+msgstr "Export M3U8 playlist"
 
-msgid "Untitled track"
-msgstr "Untitled track"
+msgid "FORMAT"
+msgstr "FORMAT"
 
 msgid "Favorite this track"
 msgstr "Favorite this track"
 
-msgid "Save"
-msgstr "Save"
+msgid "Favorites"
+msgstr "Favorites"
+
+msgid "Fedplay tip"
+msgstr "Fedplay tip"
 
 msgid "Genre"
 msgstr "Genre"
@@ -71,41 +115,107 @@ msgstr "Genre"
 msgid "Import M3U8"
 msgstr "Import M3U8"
 
+msgid "Import M3U8 playlist"
+msgstr "Import M3U8 playlist"
+
+msgid "Import a folder to organize your music and edit metadata."
+msgstr "Import a folder to organize your music and edit metadata."
+
+msgid "Import folder"
+msgstr "Import folder"
+
 msgid "Import music folder"
 msgstr "Import music folder"
 
-msgid "Track information"
-msgstr "Track information"
+msgid "Import was interrupted unexpectedly."
+msgstr "Import was interrupted unexpectedly."
 
-msgid "Playlists"
-msgstr "Playlists"
+msgid "Importing music…"
+msgstr "Importing music…"
+
+msgid "Invalid image."
+msgstr "Invalid image."
+
+msgid "JPEG and PNG"
+msgstr "JPEG and PNG"
+
+msgid "LOCAL ARTIST"
+msgstr "LOCAL ARTIST"
+
+msgid "Light"
+msgstr "Light"
+
+msgid "Local library"
+msgstr "Local library"
+
+msgid "Local storage"
+msgstr "Local storage"
+
+msgid "MY PLAYLISTS"
+msgstr "MY PLAYLISTS"
 
 msgid "Main menu"
 msgstr "Main menu"
 
-msgid "No track selected"
-msgstr "No track selected"
+msgid "Metadata saved successfully"
+msgstr "Metadata saved successfully"
+
+msgid "Most played"
+msgstr "Most played"
+
+msgid "Move track down"
+msgstr "Move track down"
+
+msgid "Move track up"
+msgstr "Move track up"
 
 msgid "New playlist"
 msgstr "New playlist"
 
-msgid "Track number"
-msgstr "Track number"
+msgid "Next track"
+msgstr "Next track"
 
-msgid "Sort music"
-msgstr "Sort music"
+msgid "No track selected"
+msgstr "No track selected"
+
+msgid "No track selected for editing"
+msgstr "No track selected for editing"
+
+msgid "Or drag files here"
+msgstr "Or drag files here"
 
 msgid "Pause playback"
 msgstr "Pause playback"
 
-msgid "Search music"
-msgstr "Search music"
+msgid "Play"
+msgstr "Play"
+
+msgid "Play all"
+msgstr "Play all"
+
+msgid "Play/Pause"
+msgstr "Play/Pause"
+
+msgid "Playback position"
+msgstr "Playback position"
+
+msgid "Playlist name"
+msgstr "Playlist name"
+
+msgid "Playlists"
+msgstr "Playlists"
+
+msgid "Popular albums"
+msgstr "Popular albums"
 
 msgid "Preferences"
 msgstr "Preferences"
 
-msgid "Next track"
-msgstr "Next track"
+msgid "Previous track"
+msgstr "Previous track"
+
+msgid "Recently played"
+msgstr "Recently played"
 
 msgid "Redo metadata edit"
 msgstr "Redo metadata edit"
@@ -113,78 +223,161 @@ msgstr "Redo metadata edit"
 msgid "Remove from favorites"
 msgstr "Remove from favorites"
 
+msgid "Remove track from playlist"
+msgstr "Remove track from playlist"
+
 msgid "Rename"
 msgstr "Rename"
-
-msgid "Play"
-msgstr "Play"
-
-msgid "Play/Pause"
-msgstr "Play/Pause"
-
-msgid "Select cover"
-msgstr "Select cover"
-
-msgid "Select audio file"
-msgstr "Select audio file"
-
-msgid "Select music folder"
-msgstr "Select music folder"
-
-msgid "System"
-msgstr "System"
-
-msgid "Theme"
-msgstr "Theme"
-
-msgid "All Music"
-msgstr "All Music"
-
-msgid "Title"
-msgstr "Title"
-
-msgid "Back"
-msgstr "Back"
-
-msgid "Album"
-msgstr "Album"
-
-msgid "Unknown album"
-msgstr "Unknown album"
-
-msgid "Albums"
-msgstr "Albums"
-
-
-msgid "Your library is empty"
-msgstr "Your library is empty"
-
-msgid "Add music folders or MP3/M4A files to get started."
-msgstr "Add music folders or MP3/M4A files to get started."
-
-msgid "Add Music Folder"
-msgstr "Add Music Folder"
-
-msgid "Or drag files here"
-msgstr "Or drag files here"
-
-msgid "Fedplay tip"
-msgstr "Fedplay tip"
 
 msgid "Rename playlist"
 msgstr "Rename playlist"
 
-msgid "Delete playlist?"
-msgstr "Delete playlist?"
+msgid "Repeat all tracks"
+msgstr "Repeat all tracks"
 
-msgid "Delete"
-msgstr "Delete"
+msgid "Repeat current track"
+msgstr "Repeat current track"
 
-msgid "Add"
-msgstr "Add"
+msgid "Repeat off"
+msgstr "Repeat off"
 
-msgid "Import M3U8 playlist"
-msgstr "Import M3U8 playlist"
+msgid "SMART PLAYLISTS"
+msgstr "SMART PLAYLISTS"
 
-msgid "Export M3U8 playlist"
-msgstr "Export M3U8 playlist"
+msgid "Save"
+msgstr "Save"
+
+msgid "Save metadata"
+msgstr "Save metadata"
+
+msgid "Search music"
+msgstr "Search music"
+
+msgid "Search the library"
+msgstr "Search the library"
+
+msgid "Search title, artist, album or genre"
+msgstr "Search title, artist, album or genre"
+
+msgid "Select a JPEG or PNG image"
+msgstr "Select a JPEG or PNG image"
+
+msgid "Select a JPEG or PNG image."
+msgstr "Select a JPEG or PNG image."
+
+msgid "Select audio file"
+msgstr "Select audio file"
+
+msgid "Select cover"
+msgstr "Select cover"
+
+msgid "Select music folder"
+msgstr "Select music folder"
+
+msgid "Shuffle enabled"
+msgstr "Shuffle enabled"
+
+msgid "Shuffle playback"
+msgstr "Shuffle playback"
+
+msgid "Sort music"
+msgstr "Sort music"
+
+msgid "System"
+msgstr "System"
+
+msgid "TIME"
+msgstr "TIME"
+
+msgid "TITLE"
+msgstr "TITLE"
+
+msgid "The image exceeds 5 MB."
+msgstr "The image exceeds 5 MB."
+
+msgid "The resized cover exceeds 5 MB."
+msgstr "The resized cover exceeds 5 MB."
+
+msgid "Theme"
+msgstr "Theme"
+
+msgid "Title"
+msgstr "Title"
+
+msgid "Track information"
+msgstr "Track information"
+
+msgid "Track number"
+msgstr "Track number"
+
+msgid "Track options"
+msgstr "Track options"
+
+msgid "Track {n}"
+msgstr "Track {n}"
+
+msgid "Undo metadata edit"
+msgstr "Undo metadata edit"
+
+msgid "Unknown album"
+msgstr "Unknown album"
+
+msgid "Unknown artist"
+msgstr "Unknown artist"
+
+msgid "Unknown file"
+msgstr "Unknown file"
+
+msgid "Unknown size"
+msgstr "Unknown size"
+
+msgid "Untitled track"
+msgstr "Untitled track"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Year"
+msgstr "Year"
+
+msgid "Your library is empty"
+msgstr "Your library is empty"
+
+msgid "{n} track"
+msgid_plural "{n} tracks"
+msgstr[0] "{n} track"
+msgstr[1] "{n} tracks"
+
+msgid "{n} artist"
+msgid_plural "{n} artists"
+msgstr[0] "{n} artist"
+msgstr[1] "{n} artists"
+
+msgid "{n} album"
+msgid_plural "{n} albums"
+msgstr[0] "{n} album"
+msgstr[1] "{n} albums"
+
+msgid "Could not change metadata: {error}"
+msgstr "Could not change metadata: {error}"
+
+msgid "Could not update the library: {error}"
+msgstr "Could not update the library: {error}"
+
+msgid "Could not import music: {error}"
+msgstr "Could not import music: {error}"
+
+msgid "Import complete: {found} found, {added} added, {updated} updated."
+msgstr "Import complete: {found} found, {added} added, {updated} updated."
+
+msgid "Could not save: {message}"
+msgstr "Could not save: {message}"
+
+msgid "Library"
+msgstr "Library"
+
+msgid "Previous section"
+msgstr "Previous section"
+
+msgid "Next section"
+msgstr "Next section"

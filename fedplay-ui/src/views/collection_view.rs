@@ -62,12 +62,8 @@ impl CollectionView {
         let mut albums: BTreeMap<(String, String), Vec<Track>> = BTreeMap::new();
         let mut artists: BTreeMap<String, Vec<Track>> = BTreeMap::new();
         for track in tracks {
-            let artist = track.display_artist();
-            let album = track
-                .metadata
-                .album
-                .clone()
-                .unwrap_or_else(|| "Álbum desconhecido".into());
+            let artist = crate::i18n::artist_name(&track.display_artist());
+            let album = crate::i18n::album_name(&track.metadata.album.clone().unwrap_or_default());
             albums
                 .entry((artist.clone(), album))
                 .or_default()
@@ -75,7 +71,8 @@ impl CollectionView {
             artists.entry(artist).or_default().push(track);
         }
         if self.mode == Mode::Albums {
-            self.content.append(&section_label("Álbuns na coleção"));
+            self.content
+                .append(&section_label(&crate::i18n::tr("Albums in the collection")));
             let grid = gtk4::FlowBox::new();
             grid.set_selection_mode(gtk4::SelectionMode::None);
             grid.set_homogeneous(true);
@@ -110,7 +107,7 @@ impl CollectionView {
                 let info = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
                 info.set_hexpand(true);
                 info.set_valign(gtk4::Align::Center);
-                info.append(&section_label("ARTISTA LOCAL"));
+                info.append(&section_label(&crate::i18n::tr("LOCAL ARTIST")));
                 let heading = gtk4::Label::new(Some(&name));
                 heading.add_css_class("hero-title");
                 heading.set_halign(gtk4::Align::Start);
@@ -119,12 +116,14 @@ impl CollectionView {
                     .iter()
                     .find_map(|t| t.metadata.genre.as_deref())
                     .unwrap_or("");
-                info.append(&muted_label(&format!(
-                    "{} faixas · {genre}",
-                    artist_tracks.len()
-                )));
+                let count = crate::i18n::tracks(artist_tracks.len());
+                info.append(&muted_label(&if genre.is_empty() {
+                    count
+                } else {
+                    format!("{count} · {genre}")
+                }));
                 hero.append(&info);
-                let play = gtk4::Button::with_label("Reproduzir tudo");
+                let play = gtk4::Button::with_label(&crate::i18n::tr("Play all"));
                 play.add_css_class("suggested-action");
                 let play_fn = Rc::clone(&self.play);
                 play.connect_clicked(move |_| {
@@ -136,7 +135,7 @@ impl CollectionView {
                 });
                 hero.append(&play);
                 detail.append(&hero);
-                detail.append(&section_label("Álbuns populares"));
+                detail.append(&section_label(&crate::i18n::tr("Popular albums")));
                 let grid = gtk4::FlowBox::new();
                 grid.set_selection_mode(gtk4::SelectionMode::None);
                 grid.set_homogeneous(true);
@@ -158,7 +157,7 @@ impl CollectionView {
             split.append(&detail);
             let names = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
             names.set_size_request(205, -1);
-            names.append(&section_label("Artistas na biblioteca"));
+            names.append(&section_label(&crate::i18n::tr("Artists in the library")));
             let grid = gtk4::FlowBox::new();
             grid.set_selection_mode(gtk4::SelectionMode::None);
             grid.set_homogeneous(true);
@@ -169,6 +168,7 @@ impl CollectionView {
             for (name, tracks) in artists {
                 let card = gtk4::Button::new();
                 card.add_css_class("artist-card");
+                card.update_property(&[gtk4::accessible::Property::Label(&name)]);
                 let box_ = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
                 box_.set_halign(gtk4::Align::Center);
                 box_.append(&cover_for(tracks.first(), 48, true));
@@ -179,6 +179,13 @@ impl CollectionView {
                 card.set_child(Some(&box_));
                 if self.selected_artist.borrow().as_ref() == Some(&name) {
                     card.add_css_class("selected-card");
+                    card.update_state(&[gtk4::accessible::State::Pressed(
+                        gtk4::AccessibleTristate::True,
+                    )]);
+                } else {
+                    card.update_state(&[gtk4::accessible::State::Pressed(
+                        gtk4::AccessibleTristate::False,
+                    )]);
                 }
                 let view = self.clone();
                 card.connect_clicked(move |_| {
@@ -197,7 +204,7 @@ impl CollectionView {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
-        let back = gtk4::Button::with_label("Voltar");
+        let back = gtk4::Button::with_label(&crate::i18n::tr("Back"));
         back.set_halign(gtk4::Align::Start);
         let view = self.clone();
         back.connect_clicked(move |_| view.render());
@@ -239,13 +246,16 @@ pub fn cover_for(track: Option<&Track>, size: i32, round: bool) -> gtk4::Image {
 
 fn album_card(album: &str, artist: &str, tracks: &[Track]) -> gtk4::Button {
     let button = gtk4::Button::new();
+    button.update_property(&[gtk4::accessible::Property::Label(&format!(
+        "{album} · {artist}"
+    ))]);
     button.add_css_class("album-card");
     let box_ = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
     box_.append(&cover_for(tracks.first(), 190, false));
     for (text, class) in [
         (album.to_string(), "track-title"),
         (artist.to_string(), "track-artist"),
-        (format!("{} faixas", tracks.len()), "caption"),
+        (crate::i18n::tracks(tracks.len()), "caption"),
     ] {
         let label = gtk4::Label::new(Some(&text));
         label.add_css_class(class);

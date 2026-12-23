@@ -4,7 +4,7 @@ Reprodutor de áudio local para Linux com GTK4, Libadwaita e GStreamer. A biblio
 
 ## Executar em desenvolvimento
 
-São necessários Rust com suporte à edição 2024, GTK 4.10+, Libadwaita 1.4+, GStreamer 1.20+ e os plugins de descodificação MP3/AAC. No Fedora, instale também os pacotes de desenvolvimento correspondentes.
+São necessários Rust com suporte à edição 2024, GTK 4.10+, Libadwaita 1.4+, GStreamer 1.20+, gettext e os plugins de descodificação MP3/AAC. No Fedora, instale também os pacotes de desenvolvimento correspondentes.
 
 ```bash
 cargo run -p fedplay-ui
@@ -41,6 +41,8 @@ dbus-run-session -- cargo test -p fedplay-dbus --test session -- --ignored
 ```
 
 O teste D-Bus requer uma sessão local. Os testes de metadados usam pequenos tons de referência gerados para o projeto.
+
+As instruções de tradução e validação de acessibilidade estão em [docs/accessibility-i18n.md](docs/accessibility-i18n.md).
 
 ## Empacotamento
 

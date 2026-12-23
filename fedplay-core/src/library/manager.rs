@@ -30,6 +30,7 @@ struct ExistingTrack {
     file_size: Option<i64>,
     file_mtime: Option<i64>,
     is_missing: bool,
+    needs_metadata: bool,
 }
 
 pub struct LibraryManager {
@@ -38,6 +39,193 @@ pub struct LibraryManager {
 }
 
 impl LibraryManager {
+    /// Executa a reparação de bibliotecas criadas antes da normalização.
+    pub fn repair_legacy_library(&self) -> Result<usize, LibraryError> {
+        let connection = self.database.connection();
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS maintenance_steps (name TEXT PRIMARY KEY NOT NULL)",
+        )?;
+        let paths_done: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM maintenance_steps WHERE name = 'paths_v2')",
+            [],
+            |row| row.get(0),
+        )?;
+        let mut changed = 0;
+        if !paths_done {
+            changed += self.reconcile_paths()?;
+            changed += self.hide_unavailable_paths()?;
+            connection.execute(
+                "INSERT OR IGNORE INTO maintenance_steps (name) VALUES ('paths_v2')",
+                [],
+            )?;
+        }
+        changed += self.repair_legacy_metadata()?;
+        Ok(changed)
+    }
+
+    /// Mantém os registos de ficheiros indisponíveis para possível recuperação.
+    fn hide_unavailable_paths(&self) -> Result<usize, LibraryError> {
+        let connection = self.database.connection();
+        let paths: Vec<(i64, String)> = {
+            let mut query =
+                connection.prepare("SELECT id, path FROM tracks WHERE missing_since IS NULL")?;
+            let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let transaction = connection.unchecked_transaction()?;
+        let mut count = 0;
+        for (id, path) in paths {
+            if matches!(Path::new(&path).try_exists(), Ok(false)) {
+                count += transaction.execute(
+                    "UPDATE tracks SET missing_since = ?1 WHERE id = ?2 AND path = ?3",
+                    params![current_timestamp(), id, path],
+                )?;
+            }
+        }
+        transaction.commit()?;
+        Ok(count)
+    }
+
+    /// Normaliza caminhos antigos e reúne referências à mesma faixa.
+    /// Ficheiros indisponíveis são mantidos para uma futura importação.
+    pub fn reconcile_paths(&self) -> Result<usize, LibraryError> {
+        let connection = self.database.connection();
+        let paths: Vec<(i64, String)> = {
+            let mut query = connection.prepare("SELECT id, path FROM tracks")?;
+            query
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let transaction = connection.unchecked_transaction()?;
+        let mut changed = 0;
+        for (id, path) in paths {
+            let Ok(canonical) = Path::new(&path).canonicalize() else {
+                continue;
+            };
+            let canonical = canonical.to_string_lossy();
+            if canonical == path {
+                continue;
+            }
+            let target: Option<i64> = transaction
+                .query_row(
+                    "SELECT id FROM tracks WHERE path = ?1",
+                    [canonical.as_ref()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(target) = target {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, created_at)
+                     SELECT playlist_id, ?1, position, created_at FROM playlist_tracks WHERE track_id = ?2",
+                    params![target, id],
+                )?;
+                transaction.execute(
+                    "INSERT OR IGNORE INTO favorites (track_id, created_at)
+                     SELECT ?1, created_at FROM favorites WHERE track_id = ?2",
+                    params![target, id],
+                )?;
+                transaction.execute(
+                    "UPDATE playback_history SET track_id = ?1 WHERE track_id = ?2",
+                    params![target, id],
+                )?;
+                transaction.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
+            } else {
+                transaction.execute(
+                    "UPDATE tracks SET path = ?1 WHERE id = ?2",
+                    params![canonical.as_ref(), id],
+                )?;
+            }
+            changed += 1;
+        }
+        transaction.commit()?;
+        Ok(changed)
+    }
+
+    /// Recupera tags de entradas antigas uma vez, preservando os IDs e relações.
+    pub fn repair_legacy_metadata(&self) -> Result<usize, LibraryError> {
+        let connection = self.database.connection();
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS maintenance_steps (name TEXT PRIMARY KEY NOT NULL)",
+        )?;
+        let completed: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM maintenance_steps WHERE name = 'metadata_v2')",
+            [],
+            |row| row.get(0),
+        )?;
+        if completed {
+            return Ok(0);
+        }
+        let entries: Vec<(i64, String, Option<i64>, i64, i64, i64)> = {
+            let mut query = connection.prepare(
+                "SELECT id, path, directory_id, COALESCE(file_size, 0),
+                        COALESCE(file_mtime, 0), updated_at FROM tracks",
+            )?;
+            let rows = query.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut recovered = Vec::new();
+        for (id, path, directory, size, mtime, updated) in entries {
+            let path = std::path::PathBuf::from(path);
+            let Ok(mut metadata) = crate::read_metadata(&path) else {
+                continue;
+            };
+            if metadata.title.is_none()
+                && metadata.artist.is_none()
+                && metadata.album.is_none()
+                && metadata.genre.is_none()
+                && metadata.track_number.is_none()
+                && metadata.year.is_none()
+            {
+                continue;
+            }
+            if metadata.title.is_none() {
+                metadata.title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            }
+            recovered.push((
+                id,
+                Track::new(id as u64, path, metadata),
+                directory,
+                size,
+                mtime,
+                updated,
+            ));
+        }
+        let transaction = connection.unchecked_transaction()?;
+        let mut count = 0;
+        for (id, track, directory, size, mtime, updated) in recovered {
+            let current: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?1 AND path = ?2 AND updated_at = ?3)",
+                params![id, track.path.to_string_lossy().as_ref(), updated], |r| r.get(0),
+            )?;
+            if current {
+                Self::save_track(
+                    &transaction,
+                    &track,
+                    size,
+                    mtime,
+                    directory,
+                    current_timestamp(),
+                )?;
+                count += 1;
+            }
+        }
+        transaction.execute(
+            "INSERT OR IGNORE INTO maintenance_steps (name) VALUES ('metadata_v2')",
+            [],
+        )?;
+        transaction.commit()?;
+        Ok(count)
+    }
+
     pub fn get_tracks(&self) -> Result<Vec<Track>, LibraryError> {
         let connection = self.database.connection();
 
@@ -120,6 +308,8 @@ impl LibraryManager {
     }
 
     pub fn import_directory(&self, path: &Path) -> Result<ImportSummary, LibraryError> {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let path = canonical.as_path();
         // 1. Descobrir ficheiros sem extrair metadados.
         let scan = self.scanner.scan_directory_files(path)?;
 
@@ -167,7 +357,8 @@ impl LibraryManager {
 
                 Some(existing)
                     if existing.file_size == Some(file.file_size)
-                        && existing.file_mtime == Some(file.file_mtime) =>
+                        && existing.file_mtime == Some(file.file_mtime)
+                        && !existing.needs_metadata =>
                 {
                     Self::restore_unchanged_track(&transaction, file, directory_id, now)?;
 
@@ -211,6 +402,8 @@ impl LibraryManager {
                 total.tracks_restored += result.tracks_restored;
                 total.ignored_files += result.ignored_files;
             } else if path.is_file() && DirectoryScanner::is_audio_file(path) {
+                let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                let path = canonical.as_path();
                 let connection = self.database.connection();
                 let transaction = connection.unchecked_transaction()?;
                 let path_string = path.to_string_lossy();
@@ -268,15 +461,18 @@ impl LibraryManager {
 
         transaction
             .query_row(
-                "SELECT file_size, file_mtime, missing_since IS NOT NULL
-             FROM tracks
-             WHERE path = ?1",
+                "SELECT t.file_size, t.file_mtime, t.missing_since IS NOT NULL,
+                        (ar.name = 'Artista Desconhecido' OR al.title = 'Álbum Desconhecido'
+                         OR t.title IS NULL OR t.genre IS NULL)
+                 FROM tracks t JOIN artists ar ON ar.id = t.artist_id
+                 JOIN albums al ON al.id = t.album_id WHERE t.path = ?1",
                 params![file_path.as_ref()],
                 |row| {
                     Ok(ExistingTrack {
                         file_size: row.get(0)?,
                         file_mtime: row.get(1)?,
                         is_missing: row.get(2)?,
+                        needs_metadata: row.get(3)?,
                     })
                 },
             )
