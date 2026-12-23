@@ -11,7 +11,7 @@ use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -24,6 +24,7 @@ pub struct FedplayApp {
     player: Rc<RefCell<GStreamerPlayer>>,
     library: Arc<Mutex<LibraryManager>>,
     playback_queue: Rc<RefCell<PlaybackQueue>>,
+    notifications_enabled: Rc<Cell<bool>>,
 }
 
 impl FedplayApp {
@@ -43,6 +44,7 @@ impl FedplayApp {
             player: Rc::new(RefCell::new(player)),
             library: Arc::new(Mutex::new(library)),
             playback_queue: Rc::new(RefCell::new(PlaybackQueue::new())),
+            notifications_enabled: Rc::new(Cell::new(crate::notifications::enabled())),
         })
     }
 
@@ -70,6 +72,8 @@ impl FedplayApp {
 
             let queue_events = Rc::clone(&self.playback_queue);
             let player_events = Rc::clone(&self.player);
+            let notifications = Rc::clone(&self.notifications_enabled);
+            let notification_app = self.app.clone();
 
             glib::timeout_add_local(Duration::from_millis(100), move || {
                 loop {
@@ -162,6 +166,12 @@ impl FedplayApp {
                             }
 
                             PlayerEvent::Error { message, debug } => {
+                                if notifications.get() {
+                                    crate::notifications::playback_error(
+                                        &notification_app,
+                                        &message,
+                                    );
+                                }
                                 eprintln!("[Fedplay UI] Erro: {message}");
 
                                 if let Some(details) = debug {
@@ -191,14 +201,24 @@ impl FedplayApp {
             });
         }
 
-        let mpris = fedplay_dbus::Service::start();
+        let mpris = Rc::new(fedplay_dbus::Service::start());
+        let seek_service = Rc::clone(&mpris);
+        player_bar.connect_seeked(move |position| seek_service.seeked(position));
         let mpris_player = Rc::clone(&self.player);
         let mpris_bar = Rc::clone(&player_bar);
+        let mpris_queue = Rc::clone(&self.playback_queue);
+        let mpris_window = window.clone();
+        let notification_app = self.app.clone();
+        let notifications = Rc::clone(&self.notifications_enabled);
+        let mut notified_track = None;
+        let art_revision = Rc::new(Cell::new(0u64));
+        let art_url: Rc<RefCell<Option<String>>> = Rc::default();
         let mut last_progress = (u64::MAX, u64::MAX);
         glib::timeout_add_local(Duration::from_millis(250), move || {
             use fedplay_dbus::Command;
             while let Ok(command) = mpris.commands.try_recv() {
                 match command {
+                    Command::Raise => mpris_window.present(),
                     Command::Next => mpris_bar.next(),
                     Command::Previous => mpris_bar.previous(),
                     Command::Play => {
@@ -215,11 +235,23 @@ impl FedplayApp {
                     Command::Stop => {
                         let _ = mpris_player.borrow().stop();
                     }
+                    Command::SetVolume(volume) => mpris_bar.set_volume(volume),
+                    Command::SetShuffle(enabled) => mpris_bar.set_shuffle(enabled),
+                    Command::SetLoopStatus(status) => {
+                        let mode = match status.as_str() {
+                            "Track" => fedplay_core::RepeatMode::One,
+                            "Playlist" => fedplay_core::RepeatMode::All,
+                            _ => fedplay_core::RepeatMode::Off,
+                        };
+                        mpris_bar.set_repeat(mode);
+                    }
                     Command::Seek(offset) => {
                         let player = mpris_player.borrow();
                         let position = player.get_position().unwrap_or(0) as i64;
                         let target = position.saturating_add(offset / 1000).max(0) as u64;
-                        let _ = player.seek(target);
+                        if player.seek(target).is_ok() {
+                            mpris.seeked(target);
+                        }
                     }
                     Command::OpenUri(uri) => {
                         let file = gtk4::gio::File::for_uri(&uri);
@@ -255,7 +287,10 @@ impl FedplayApp {
                     }
                     Command::SetPosition(position) => {
                         if position >= 0 {
-                            let _ = mpris_player.borrow().seek(position as u64 / 1000);
+                            let target = position as u64 / 1000;
+                            if mpris_player.borrow().seek(target).is_ok() {
+                                mpris.seeked(target);
+                            }
                         }
                     }
                 }
@@ -275,12 +310,56 @@ impl FedplayApp {
                 last_progress = (position, duration);
             }
             let track = mpris_bar.get_current_track();
-            mpris.update(fedplay_dbus::Snapshot::new(
-                state.playback,
-                track.as_ref(),
-                position,
-                duration,
-            ));
+            let revision = mpris_bar.track_revision();
+            if art_revision.get() != revision {
+                art_revision.set(revision);
+                *art_url.borrow_mut() = None;
+                if let Some(track) = track.as_ref() {
+                    let path = track.path.clone();
+                    let guard = Rc::clone(&art_revision);
+                    let result_url = Rc::clone(&art_url);
+                    crate::background::run(
+                        move || fedplay_core::cached_cover_file(&path),
+                        move |result| {
+                            if guard.get() != revision {
+                                return;
+                            }
+                            if let Ok(Some(path)) = result {
+                                *result_url.borrow_mut() =
+                                    Some(gtk4::gio::File::for_path(path).uri().to_string());
+                            }
+                        },
+                    );
+                }
+            }
+            let mut snapshot =
+                fedplay_dbus::Snapshot::new(state.playback, track.as_ref(), position, duration);
+            snapshot.volume = state.volume;
+            snapshot.art_url = art_url.borrow().clone();
+            let queue = mpris_queue.borrow();
+            snapshot.shuffle = queue.is_shuffle_enabled();
+            snapshot.loop_status = match queue.repeat_mode() {
+                fedplay_core::RepeatMode::Off => "None",
+                fedplay_core::RepeatMode::One => "Track",
+                fedplay_core::RepeatMode::All => "Playlist",
+            }
+            .into();
+            drop(queue);
+            if state.playback == PlaybackState::Playing {
+                if let Some(track) = track.as_ref() {
+                    if notified_track.as_ref() != Some(&track.path) {
+                        if notifications.get() {
+                            crate::notifications::now_playing(&notification_app, track);
+                        }
+                        notified_track = Some(track.path.clone());
+                    }
+                }
+            } else if state.playback == PlaybackState::Stopped {
+                if notified_track.take().is_some() {
+                    notification_app.withdraw_notification("now-playing");
+                }
+            }
+            mpris.update(snapshot);
             ControlFlow::Continue
         });
 
@@ -409,7 +488,9 @@ impl FedplayApp {
         window.add_controller(keys);
         let preferences = gtk4::gio::SimpleAction::new("preferences", None);
         let parent = window.clone();
-        preferences.connect_activate(move |_, _| show_preferences(&parent));
+        let notifications = Rc::clone(&self.notifications_enabled);
+        preferences
+            .connect_activate(move |_, _| show_preferences(&parent, Rc::clone(&notifications)));
         window.add_action(&preferences);
         self.app
             .set_accels_for_action("win.preferences", &["<Control>comma"]);
@@ -984,8 +1065,7 @@ impl FedplayApp {
         let toast = toast.clone();
         let title = title.clone();
         button.connect_clicked(move |_| {
-            let dialog = gtk4::FileDialog::new();
-            dialog.set_title(&crate::i18n::tr("Select audio file"));
+            let dialog = crate::file_chooser::dialog("Select audio file");
             let filter = gtk4::FileFilter::new();
             filter.set_name(Some("MP3 / M4A"));
             for mime in ["audio/mpeg", "audio/mp4", "audio/x-m4a"] {
@@ -1002,7 +1082,13 @@ impl FedplayApp {
                 Some(&window),
                 None::<&gtk4::gio::Cancellable>,
                 move |result| {
-                    let Ok(files) = result else { return };
+                    let files = match result {
+                        Ok(files) => files,
+                        Err(error) => {
+                            crate::file_chooser::report_error(&error);
+                            return;
+                        }
+                    };
                     let paths: Vec<PathBuf> = (0..files.n_items())
                         .filter_map(|i| files.item(i)?.downcast::<gtk4::gio::File>().ok()?.path())
                         .collect();
@@ -1194,7 +1280,7 @@ impl FedplayApp {
 // Funções auxiliares
 // ------------------------------------------------------
 
-fn preferences_path() -> Option<PathBuf> {
+pub(crate) fn preferences_path() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
@@ -1216,7 +1302,7 @@ fn apply_color_scheme(scheme: &str) {
     adw::StyleManager::default().set_color_scheme(scheme);
 }
 
-fn show_preferences(parent: &adw::ApplicationWindow) {
+fn show_preferences(parent: &adw::ApplicationWindow, notifications: Rc<Cell<bool>>) {
     let window = adw::PreferencesWindow::builder()
         .title(crate::i18n::tr("Preferences"))
         .transient_for(parent)
@@ -1254,6 +1340,18 @@ fn show_preferences(parent: &adw::ApplicationWindow) {
     });
     group.add(&row);
     page.add(&group);
+    let notification_group = adw::PreferencesGroup::new();
+    notification_group.set_title(&crate::i18n::tr("Notifications"));
+    let notification_row = adw::SwitchRow::new();
+    notification_row.set_title(&crate::i18n::tr("Playback notifications"));
+    notification_row.set_subtitle(&crate::i18n::tr("Show track changes and playback errors"));
+    notification_row.set_active(notifications.get());
+    notification_row.connect_active_notify(move |row| {
+        notifications.set(row.is_active());
+        crate::notifications::save_enabled(row.is_active());
+    });
+    notification_group.add(&notification_row);
+    page.add(&notification_group);
     window.add(&page);
     window.present();
 }
@@ -1430,8 +1528,7 @@ fn open_folder_import_dialog(
     stack: gtk4::Stack,
     title: adw::WindowTitle,
 ) {
-    let dialog = gtk4::FileDialog::new();
-    dialog.set_title(&crate::i18n::tr("Select music folder"));
+    let dialog = crate::file_chooser::dialog("Select music folder");
 
     dialog.select_folder(
         Some(&parent_window),
@@ -1440,7 +1537,7 @@ fn open_folder_import_dialog(
             let folder = match result {
                 Ok(folder) => folder,
                 Err(error) => {
-                    eprintln!("Erro ao selecionar pasta: {error}");
+                    crate::file_chooser::report_error(&error);
                     return;
                 }
             };

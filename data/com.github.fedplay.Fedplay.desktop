@@ -8,3 +8,4 @@ Icon=com.github.fedplay.Fedplay
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 StartupNotify=true
+DBusActivatable=true

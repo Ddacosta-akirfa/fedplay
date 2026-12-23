@@ -17,7 +17,8 @@ pub use library::{
     ScanStats, ScannedFile, ScannerError,
 };
 pub use metadata::{
-    MetadataError, cached_cover, read_cover, read_metadata, write_cover, write_metadata,
+    MetadataError, cached_cover, cached_cover_file, read_cover, read_metadata, write_cover,
+    write_metadata,
 };
 pub use player::{PlaybackState, PlayerState};
 pub use queue::{PlaybackQueue, QueueAction, RepeatMode};

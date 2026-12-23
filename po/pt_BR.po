@@ -381,3 +381,21 @@ msgstr "Seção anterior"
 
 msgid "Next section"
 msgstr "Próxima seção"
+
+msgid "Playback failed"
+msgstr "Falha na reprodução"
+
+msgid "File chooser unavailable"
+msgstr "Seletor de arquivos indisponível"
+
+msgid "Close"
+msgstr "Fechar"
+
+msgid "Notifications"
+msgstr "Notificações"
+
+msgid "Playback notifications"
+msgstr "Notificações de reprodução"
+
+msgid "Show track changes and playback errors"
+msgstr "Mostrar mudanças de faixa e erros de reprodução"

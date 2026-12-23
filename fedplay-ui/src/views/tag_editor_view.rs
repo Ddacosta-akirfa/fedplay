@@ -95,8 +95,7 @@ impl TagEditorDialog {
         let cover_error = error_label.clone();
         let cover_window = window.clone();
         change_cover_button.connect_clicked(move |_| {
-            let dialog = gtk4::FileDialog::new();
-            dialog.set_title(&crate::i18n::tr("Select cover"));
+            let dialog = crate::file_chooser::dialog("Select cover");
             let filter = gtk4::FileFilter::new();
             filter.set_name(Some(&crate::i18n::tr("JPEG and PNG")));
             filter.add_mime_type("image/jpeg");
@@ -109,7 +108,13 @@ impl TagEditorDialog {
                 Some(&cover_window),
                 None::<&gtk4::gio::Cancellable>,
                 move |result| {
-                    let Ok(file) = result else { return };
+                    let file = match result {
+                        Ok(file) => file,
+                        Err(error) => {
+                            crate::file_chooser::report_error(&error);
+                            return;
+                        }
+                    };
                     let Some(path) = file.path() else { return };
                     let Ok(info) = std::fs::metadata(&path) else {
                         return;

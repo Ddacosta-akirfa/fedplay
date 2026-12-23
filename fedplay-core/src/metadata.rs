@@ -145,29 +145,45 @@ pub fn write_cover(path: &Path, bytes: &[u8]) -> Result<(), MetadataError> {
 
 /// Obtém a capa do cache local ou diretamente do ficheiro.
 pub fn cached_cover(path: &Path) -> Result<Option<Vec<u8>>, MetadataError> {
+    let Some(cache) = cover_cache_path(path) else {
+        return read_cover(path);
+    };
+    if let Ok(bytes) = std::fs::read(&cache) {
+        return Ok(Some(bytes));
+    }
+    let cover = read_cover(path)?;
+    if let Some(bytes) = &cover {
+        if let Some(directory) = cache.parent() {
+            if std::fs::create_dir_all(directory).is_ok() {
+                let _ = std::fs::write(cache, bytes);
+            }
+        }
+    }
+    Ok(cover)
+}
+
+fn cover_cache_path(path: &Path) -> Option<std::path::PathBuf> {
     use std::hash::{Hash, Hasher};
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")));
-    let Some(root) = root else {
-        return read_cover(path);
-    };
+    let root = root?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hash);
     if let Ok(meta) = std::fs::metadata(path) {
         meta.len().hash(&mut hash);
         meta.modified().ok().hash(&mut hash);
     }
-    let directory = root.join("fedplay/covers");
-    let cache = directory.join(format!("{:016x}.img", hash.finish()));
-    if let Ok(bytes) = std::fs::read(&cache) {
-        return Ok(Some(bytes));
+    Some(
+        root.join("fedplay/covers")
+            .join(format!("{:016x}.img", hash.finish())),
+    )
+}
+
+/// Disponibiliza a capa em cache para consumidores externos como MPRIS.
+pub fn cached_cover_file(path: &Path) -> Result<Option<std::path::PathBuf>, MetadataError> {
+    if cached_cover(path)?.is_none() {
+        return Ok(None);
     }
-    let cover = read_cover(path)?;
-    if let Some(bytes) = &cover {
-        if std::fs::create_dir_all(directory).is_ok() {
-            let _ = std::fs::write(cache, bytes);
-        }
-    }
-    Ok(cover)
+    Ok(cover_cache_path(path).filter(|cache| cache.is_file()))
 }

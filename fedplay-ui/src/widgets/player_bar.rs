@@ -26,8 +26,10 @@ pub struct PlayerBar {
     current_time: gtk4::Label,
     total_time: gtk4::Label,
     progress_scale: gtk4::Scale,
+    volume_scale: gtk4::Scale,
     updating_progress: Rc<Cell<bool>>,
     favorite_generation: Rc<Cell<u64>>,
+    track_revision: Cell<u64>,
 }
 
 impl PlayerBar {
@@ -315,8 +317,10 @@ impl PlayerBar {
             current_time,
             total_time,
             progress_scale: scale,
+            volume_scale,
             updating_progress,
             favorite_generation,
+            track_revision: Cell::new(0),
         }
     }
 
@@ -344,6 +348,8 @@ impl PlayerBar {
 
     /// Atualiza as informações da faixa na interface
     pub fn set_track(&self, track: &Track) {
+        self.track_revision
+            .set(self.track_revision.get().wrapping_add(1));
         self.title_label.set_text(&track.display_title());
         self.artist_label
             .set_text(&crate::i18n::artist_name(&track.display_artist()));
@@ -420,6 +426,10 @@ impl PlayerBar {
         self.current_track.borrow().clone()
     }
 
+    pub fn track_revision(&self) -> u64 {
+        self.track_revision.get()
+    }
+
     /// Atualiza o progresso da reprodução na interface.
     pub fn update_progress(&self, position_ms: u64, duration_ms: u64) {
         let duration = duration_ms.max(1);
@@ -459,6 +469,34 @@ impl PlayerBar {
 
     pub fn cycle_repeat(&self) {
         self.repeat_button.emit_clicked();
+    }
+
+    pub fn set_shuffle(&self, enabled: bool) {
+        if *self.shuffle_enabled.borrow() != enabled {
+            self.shuffle_button.emit_clicked();
+        }
+    }
+
+    pub fn set_repeat(&self, target: RepeatMode) {
+        for _ in 0..3 {
+            if *self.repeat_mode.borrow() == target {
+                break;
+            }
+            self.repeat_button.emit_clicked();
+        }
+    }
+
+    pub fn set_volume(&self, volume: f64) {
+        self.volume_scale.set_value(volume.clamp(0.0, 1.0));
+    }
+
+    pub fn connect_seeked(&self, callback: impl Fn(u64) + 'static) {
+        let updating = Rc::clone(&self.updating_progress);
+        self.progress_scale.connect_value_changed(move |scale| {
+            if !updating.get() {
+                callback(scale.value().round() as u64);
+            }
+        });
     }
 
     pub fn toggle_playback(&self) {

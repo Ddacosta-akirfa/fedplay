@@ -43,6 +43,7 @@ dbus-run-session -- cargo test -p fedplay-dbus --test session -- --ignored
 O teste D-Bus requer uma sessão local. Os testes de metadados usam pequenos tons de referência gerados para o projeto.
 
 As instruções de tradução e validação de acessibilidade estão em [docs/accessibility-i18n.md](docs/accessibility-i18n.md).
+Os detalhes de integração estão em [docs/system-integration.md](docs/system-integration.md).
 
 ## Empacotamento
 

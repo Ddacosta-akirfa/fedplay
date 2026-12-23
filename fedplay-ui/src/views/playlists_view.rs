@@ -80,14 +80,19 @@ impl PlaylistsView {
         });
         let import_view = view.clone();
         import.connect_clicked(move |_| {
-            let dialog = gtk4::FileDialog::new();
-            dialog.set_title(&crate::i18n::tr("Import M3U8 playlist"));
+            let dialog = crate::file_chooser::dialog("Import M3U8 playlist");
             let view = import_view.clone();
             dialog.open(
                 None::<&gtk4::Window>,
                 None::<&gtk4::gio::Cancellable>,
                 move |result| {
-                    let Ok(file) = result else { return };
+                    let file = match result {
+                        Ok(file) => file,
+                        Err(error) => {
+                            crate::file_chooser::report_error(&error);
+                            return;
+                        }
+                    };
                     let Some(path) = file.path() else { return };
                     let name = path
                         .file_stem()
@@ -289,15 +294,20 @@ impl PlaylistsView {
         crate::i18n::action_label(&export, "Export M3U8");
         let item = playlist.clone();
         export.connect_clicked(move |_| {
-            let dialog = gtk4::FileDialog::new();
-            dialog.set_title(&crate::i18n::tr("Export M3U8 playlist"));
+            let dialog = crate::file_chooser::dialog("Export M3U8 playlist");
             dialog.set_initial_name(Some(&format!("{}.m3u8", item.name)));
             let item = item.clone();
             dialog.save(
                 None::<&gtk4::Window>,
                 None::<&gtk4::gio::Cancellable>,
                 move |result| {
-                    let Ok(file) = result else { return };
+                    let file = match result {
+                        Ok(file) => file,
+                        Err(error) => {
+                            crate::file_chooser::report_error(&error);
+                            return;
+                        }
+                    };
                     let Some(path) = file.path() else { return };
                     crate::background::library(
                         move |manager| manager.export_m3u8(&item, &path),

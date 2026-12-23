@@ -39,3 +39,4 @@ cargo test --workspace --locked --offline
 %{_datadir}/applications/com.github.fedplay.Fedplay.desktop
 %{_datadir}/icons/hicolor/scalable/apps/com.github.fedplay.Fedplay.svg
 %{_datadir}/metainfo/com.github.fedplay.Fedplay.metainfo.xml
+%{_datadir}/dbus-1/services/com.github.fedplay.Fedplay.service
