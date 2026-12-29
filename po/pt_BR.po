@@ -399,3 +399,119 @@ msgstr "Notificações de reprodução"
 
 msgid "Show track changes and playback errors"
 msgstr "Mostrar mudanças de faixa e erros de reprodução"
+
+msgid "Add to playlist"
+msgstr "Adicionar à playlist"
+
+msgid "Choose playlist"
+msgstr "Escolher playlist"
+
+msgid "Or create a new playlist"
+msgstr "Ou criar uma nova playlist"
+
+msgid "New playlist name"
+msgstr "Nome da nova playlist"
+
+msgid "Added to playlist: {name}"
+msgstr "Adicionada à playlist: {name}"
+
+msgid "Could not load playlists: {error}"
+msgstr "Não foi possível carregar as playlists: {error}"
+
+msgid "Could not add track to playlist: {error}"
+msgstr "Não foi possível adicionar a música à playlist: {error}"
+
+msgid "{n} track exported"
+msgid_plural "{n} tracks exported"
+msgstr[0] "{n} música exportada"
+msgstr[1] "{n} músicas exportadas"
+
+msgid "Application language"
+msgstr "Idioma da aplicação"
+
+msgid "English"
+msgstr "Inglês"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Português (Brasil)"
+msgstr "Português (Brasil)"
+
+msgid "Restart Fedplay to apply the language"
+msgstr "Reinicie o Fedplay para aplicar o idioma"
+
+msgid "System language"
+msgstr "Idioma do sistema"
+
+msgid "Select a WebP, JPEG or PNG image."
+msgstr "Selecione uma imagem WebP, JPEG ou PNG."
+
+msgid "WebP, JPEG and PNG"
+msgstr "WebP, JPEG e PNG"
+
+msgid "Duration"
+msgstr "Duração"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Add lyrics"
+msgstr "Adicionar letra"
+
+msgid "Search lyrics online"
+msgstr "Procurar letra na Internet"
+
+msgid "Search cover online"
+msgstr "Procurar capa na Internet"
+
+msgid "Show lyrics"
+msgstr "Mostrar letra"
+
+msgid "Back to All Music"
+msgstr "Voltar para Todas as Músicas"
+
+msgid "Synchronized Lyrics"
+msgstr "Letras sincronizadas"
+
+msgid "Add or open LRC file"
+msgstr "Adicionar ou abrir ficheiro LRC"
+
+msgid "Auto-scroll"
+msgstr "Rolagem automática"
+
+msgid "No lyrics added for this track"
+msgstr "Nenhuma letra adicionada para esta música"
+
+msgid "LRC lyrics"
+msgstr "Letras LRC"
+
+msgid "Lyrics added for {title}"
+msgstr "Letra adicionada para {title}"
+
+msgid "Could not add lyrics: {error}"
+msgstr "Não foi possível adicionar a letra: {error}"
+
+msgid "Could not open search: {error}"
+msgstr "Não foi possível abrir a pesquisa: {error}"
+
+msgid "No LRC file found next to this track"
+msgstr "Não foi encontrado um ficheiro LRC ao lado desta música"
+
+msgid "Paste lyrics"
+msgstr "Colar letra"
+
+msgid "Save lyrics"
+msgstr "Guardar letra"
+
+msgid "Pasted lyrics are saved as plain text without synchronization"
+msgstr "A letra colada será guardada como texto simples, sem sincronização"
+
+msgid "Enter lyrics before saving"
+msgstr "Introduza a letra antes de guardar"
+
+msgid "Lyrics saved for {title}"
+msgstr "Letra guardada para {title}"
+
+msgid "Could not save lyrics: {error}"
+msgstr "Não foi possível guardar a letra: {error}"

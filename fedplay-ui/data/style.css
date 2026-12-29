@@ -27,6 +27,13 @@
   background-color: #1f2020;
   border: 1px solid #2a2a2a;
 }
+.sound-dark .library-table header {
+  background-color: #1b1c1c;
+  color: #aab2bf;
+}
+.sound-dark .library-table row {
+  border-bottom: 1px solid #292a2a;
+}
 .sound-dark .track-row:hover, .sound-dark .sound-list row:hover {
   background-color: #2a2a2a;
 }
@@ -84,11 +91,34 @@
 .track-artist, .muted-text { opacity: 0.85; }
 .numeric-mono { font-family: monospace; font-size: 12px; }
 .sound-list, .boxed-list { border-radius: 12px; }
+.album-track-row { border-radius: 8px; }
+.album-track-row + .album-track-row { margin-top: 6px; }
 .album-card, .artist-card { padding: 12px; border-radius: 14px; }
 .artist-hero { padding: 20px; border-radius: 16px; }
 .cover { border-radius: 7px; }
 .round-cover { border-radius: 999px; }
 .player-bar { padding: 8px 16px; }
+.lyrics-header {
+  min-height: 40px;
+  border-bottom: 1px solid #303030;
+}
+.lyrics-cover { border-radius: 12px; }
+.lyrics-panel {
+  background-color: #1f2020;
+  border: 1px solid #303030;
+  border-radius: 12px;
+}
+.lyrics-lines { background-color: transparent; }
+.lyric-line {
+  color: #a4a7ad;
+  border-radius: 8px;
+}
+.current-lyric-line {
+  background-color: #303030;
+  color: #e4e2e1;
+  border-left: 3px solid #4691f2;
+  font-weight: 700;
+}
 .play-button { border-radius: 999px; min-width: 44px; min-height: 44px; }
 .content-heading { padding: 12px 20px; }
 .content-heading .title { font-size: 24px; font-weight: 700; }

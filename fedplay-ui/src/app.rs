@@ -61,6 +61,11 @@ impl FedplayApp {
         let toast_overlay = adw::ToastOverlay::new();
 
         let player_bar = Rc::new(PlayerBar::new(Rc::clone(&self.player)));
+        let add_parent = window.clone();
+        let add_toast = toast_overlay.clone();
+        player_bar.connect_add_to_playlist(move |track| {
+            show_add_to_playlist_dialog(&add_parent, &add_toast, track);
+        });
 
         self.setup_shortcuts(&window, &player_bar);
 
@@ -552,6 +557,78 @@ impl FedplayApp {
             toast_overlay,
             Rc::clone(&library_view),
         );
+        let lyrics_view = crate::views::LyricsView::new();
+        let add_parent = window.clone();
+        let add_toast = toast_overlay.clone();
+        let add_lyrics_view = lyrics_view.clone();
+        library_view.connect_add_to_playlist({
+            let parent = window.clone();
+            let toast = toast_overlay.clone();
+            move |track| show_add_to_playlist_dialog(&parent, &toast, track)
+        });
+        library_view.connect_add_lyrics(move |track| {
+            open_lyrics_file_dialog(&add_parent, &add_toast, &add_lyrics_view, track);
+        });
+        let paste_parent = window.clone();
+        let paste_toast = toast_overlay.clone();
+        let paste_view = lyrics_view.clone();
+        library_view.connect_paste_lyrics(move |track| {
+            paste_lyrics_dialog(&paste_parent, &paste_toast, &paste_view, track);
+        });
+        let search_parent = window.clone();
+        let search_toast = toast_overlay.clone();
+        library_view.connect_search_lyrics(move |track| {
+            open_track_web_search(&search_parent, &search_toast, &track, false);
+        });
+        let cover_parent = window.clone();
+        let cover_toast = toast_overlay.clone();
+        library_view.connect_search_cover(move |track| {
+            open_track_web_search(&cover_parent, &cover_toast, &track, true);
+        });
+        let lyrics_back_stack = stack.clone();
+        lyrics_view.connect_back(move || lyrics_back_stack.set_visible_child_name("library"));
+        let lyrics_open_parent = window.clone();
+        let lyrics_open_toast = toast_overlay.clone();
+        let lyrics_open_view = lyrics_view.clone();
+        lyrics_view.connect_open(move |track| {
+            open_lyrics_file_dialog(
+                &lyrics_open_parent,
+                &lyrics_open_toast,
+                &lyrics_open_view,
+                track,
+            );
+        });
+        let paste_lyrics_parent = window.clone();
+        let paste_lyrics_toast = toast_overlay.clone();
+        let paste_lyrics_view = lyrics_view.clone();
+        lyrics_view.connect_paste(move |track| {
+            paste_lyrics_dialog(
+                &paste_lyrics_parent,
+                &paste_lyrics_toast,
+                &paste_lyrics_view,
+                track,
+            );
+        });
+        let lyrics_search_parent = window.clone();
+        let lyrics_search_toast = toast_overlay.clone();
+        lyrics_view.connect_search(move |track| {
+            open_track_web_search(&lyrics_search_parent, &lyrics_search_toast, &track, false);
+        });
+        let lyrics_for_track = lyrics_view.clone();
+        player_bar.connect_track_changed(move |track| lyrics_for_track.set_track(&track));
+        let lyrics_for_progress = lyrics_view.clone();
+        player_bar.connect_progress_changed(move |position| {
+            lyrics_for_progress.update_progress(position);
+        });
+        let lyrics_for_button = lyrics_view.clone();
+        let lyrics_stack = stack.clone();
+        let lyrics_player = Rc::clone(player_bar);
+        player_bar.connect_show_lyrics(move || {
+            if let Some(track) = lyrics_player.get_current_track() {
+                lyrics_for_button.set_track(&track);
+            }
+            lyrics_stack.set_visible_child_name("lyrics");
+        });
         let artists_view = crate::views::collection_view::CollectionView::new(
             crate::views::collection_view::Mode::Artists,
         );
@@ -559,6 +636,13 @@ impl FedplayApp {
             crate::views::collection_view::Mode::Albums,
         );
         let playlists_view = PlaylistsView::new();
+        let export_toast = toast_overlay.clone();
+        playlists_view.connect_exported(move |count| {
+            show_toast(
+                &export_toast,
+                &crate::i18n::count(count, "{n} track exported", "{n} tracks exported"),
+            );
+        });
 
         let playlist_player = Rc::clone(&self.player);
         let playlist_bar = Rc::clone(player_bar);
@@ -738,6 +822,7 @@ impl FedplayApp {
         stack.add_named(&library_view.widget, Some("library"));
         stack.add_named(&empty_view.widget, Some("empty"));
         stack.add_named(&playlists_view.widget, Some("playlists"));
+        stack.add_named(&lyrics_view.widget, Some("lyrics"));
 
         let import_folder_button = gtk4::Button::from_icon_name("folder-open-symbolic");
 
@@ -843,7 +928,12 @@ impl FedplayApp {
         let initial_stack = stack.clone();
         let initial_title = title.clone();
         crate::background::library(
-            |manager| manager.get_tracks().map_err(|error| error.to_string()),
+            |manager| {
+                manager
+                    .refresh_watched_directories()
+                    .map_err(|error| error.to_string())?;
+                manager.get_tracks().map_err(|error| error.to_string())
+            },
             move |result| match result {
                 Ok(tracks) => {
                     let count = tracks.len();
@@ -1340,6 +1430,34 @@ fn show_preferences(parent: &adw::ApplicationWindow, notifications: Rc<Cell<bool
     });
     group.add(&row);
     page.add(&group);
+    let language_group = adw::PreferencesGroup::new();
+    language_group.set_title(&crate::i18n::tr("Language"));
+    let language_row = adw::ComboRow::new();
+    language_row.set_title(&crate::i18n::tr("Application language"));
+    language_row.set_subtitle(&crate::i18n::tr("Restart Fedplay to apply the language"));
+    let language_choices = gtk4::StringList::new(&[
+        &crate::i18n::tr("System language"),
+        &crate::i18n::tr("English"),
+        &crate::i18n::tr("Português (Brasil)"),
+    ]);
+    language_row.set_model(Some(&language_choices));
+    language_row.set_selected(match crate::i18n::language_preference().as_str() {
+        "en" => 1,
+        "pt_BR" => 2,
+        _ => 0,
+    });
+    language_row.connect_selected_notify(|row| {
+        let language = match row.selected() {
+            1 => "en",
+            2 => "pt_BR",
+            _ => "system",
+        };
+        if let Err(error) = crate::i18n::save_language_preference(language) {
+            eprintln!("Could not save language preference: {error}");
+        }
+    });
+    language_group.add(&language_row);
+    page.add(&language_group);
     let notification_group = adw::PreferencesGroup::new();
     notification_group.set_title(&crate::i18n::tr("Notifications"));
     let notification_row = adw::SwitchRow::new();
@@ -1564,6 +1682,314 @@ fn open_folder_import_dialog(
 }
 
 /// Apresenta uma notificação temporária.
+fn show_add_to_playlist_dialog(
+    parent: &adw::ApplicationWindow,
+    toast: &adw::ToastOverlay,
+    track: Track,
+) {
+    crate::background::library(
+        |manager| manager.playlists().map_err(|error| error.to_string()),
+        {
+            let parent = parent.clone();
+            let toast = toast.clone();
+            move |result: Result<Vec<fedplay_core::Playlist>, String>| {
+                let playlists = match result {
+                    Ok(playlists) => playlists,
+                    Err(error) => {
+                        show_toast(
+                            &toast,
+                            &crate::i18n::tr("Could not load playlists: {error}")
+                                .replace("{error}", &error),
+                        );
+                        return;
+                    }
+                };
+                let dialog = adw::MessageDialog::new(
+                    Some(&parent),
+                    Some(&crate::i18n::tr("Add to playlist")),
+                    Some(&track.display_title()),
+                );
+                dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
+                dialog.add_response("add", &crate::i18n::tr("Add"));
+                dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+                let content = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+                let playlist_list = gtk4::ListBox::new();
+                playlist_list.add_css_class("boxed-list");
+                playlist_list.set_selection_mode(gtk4::SelectionMode::Single);
+                let mut first_available = None;
+                for playlist in &playlists {
+                    let row = gtk4::ListBoxRow::new();
+                    let available =
+                        matches!(playlist.system_key.as_deref(), None | Some("favorites"));
+                    row.set_sensitive(available);
+                    let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+                    line.set_margin_start(12);
+                    line.set_margin_end(12);
+                    line.set_margin_top(8);
+                    line.set_margin_bottom(8);
+                    let icon = match playlist.system_key.as_deref() {
+                        Some("favorites") => "starred-symbolic",
+                        Some("recent") => "document-open-recent-symbolic",
+                        Some("most_played") => "media-playback-start-symbolic",
+                        _ => "view-list-symbolic",
+                    };
+                    line.append(&gtk4::Image::from_icon_name(icon));
+                    let title = match playlist.system_key.as_deref() {
+                        Some("favorites") => crate::i18n::tr("Favorites").to_string(),
+                        Some("recent") => crate::i18n::tr("Recently played").to_string(),
+                        Some("most_played") => crate::i18n::tr("Most played").to_string(),
+                        _ => playlist.name.clone(),
+                    };
+                    let label = gtk4::Label::new(Some(&title));
+                    label.set_halign(gtk4::Align::Start);
+                    label.set_hexpand(true);
+                    line.append(&label);
+                    row.set_child(Some(&line));
+                    playlist_list.append(&row);
+                    if available && first_available.is_none() {
+                        first_available = Some(row);
+                    }
+                }
+                if let Some(row) = first_available {
+                    playlist_list.select_row(Some(&row));
+                }
+                let scroll = gtk4::ScrolledWindow::new();
+                scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+                scroll.set_min_content_height(80);
+                scroll.set_max_content_height(240);
+                scroll.set_child(Some(&playlist_list));
+                content.append(&scroll);
+                let name = gtk4::Entry::new();
+                name.set_placeholder_text(Some(&crate::i18n::tr("Or create a new playlist")));
+                name.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
+                    "New playlist name",
+                ))]);
+                content.append(&name);
+                dialog.set_extra_child(Some(&content));
+                let toast = toast.clone();
+                dialog.connect_response(None, move |dialog, response| {
+                    if response != "add" {
+                        return;
+                    }
+                    let new_name = name.text().trim().to_string();
+                    let selected = playlist_list
+                        .selected_row()
+                        .and_then(|row| playlists.get(row.index() as usize))
+                        .cloned();
+                    if new_name.is_empty() && selected.is_none() {
+                        return;
+                    }
+                    let track_id = track.id;
+                    let result_toast = toast.clone();
+                    crate::background::library(
+                        move |manager| {
+                            let (id, label, system_key) = if new_name.is_empty() {
+                                let playlist = selected
+                                    .ok_or_else(|| "Nenhuma lista selecionada".to_string())?;
+                                (playlist.id, playlist.name, playlist.system_key)
+                            } else {
+                                let id = manager
+                                    .create_playlist(&new_name)
+                                    .map_err(|error| error.to_string())?;
+                                (id, new_name, None)
+                            };
+                            if system_key.as_deref() == Some("favorites") {
+                                manager
+                                    .set_favorite(track_id, true)
+                                    .map_err(|error| error.to_string())?;
+                            } else {
+                                manager
+                                    .add_playlist_track(id, track_id)
+                                    .map_err(|error| error.to_string())?;
+                            }
+                            Ok::<String, String>(label)
+                        },
+                        move |result| match result {
+                            Ok(label) => show_toast(
+                                &result_toast,
+                                &crate::i18n::tr("Added to playlist: {name}")
+                                    .replace("{name}", &label),
+                            ),
+                            Err(error) => show_toast(
+                                &result_toast,
+                                &crate::i18n::tr("Could not add track to playlist: {error}")
+                                    .replace("{error}", &error),
+                            ),
+                        },
+                    );
+                    dialog.close();
+                });
+                dialog.present();
+            }
+        },
+    );
+}
+
+fn open_lyrics_file_dialog(
+    parent: &adw::ApplicationWindow,
+    toast: &adw::ToastOverlay,
+    lyrics_view: &crate::views::LyricsView,
+    track: Track,
+) {
+    let dialog = crate::file_chooser::dialog("Select lyrics file");
+    let filter = gtk4::FileFilter::new();
+    filter.set_name(Some(&crate::i18n::tr("LRC lyrics")));
+    filter.add_pattern("*.lrc");
+    filter.add_pattern("*.LRC");
+    dialog.set_default_filter(Some(&filter));
+    let parent = parent.clone();
+    let toast = toast.clone();
+    let lyrics_view = lyrics_view.clone();
+    dialog.open(
+        Some(&parent),
+        None::<&gtk4::gio::Cancellable>,
+        move |result| {
+            let file = match result {
+                Ok(file) => file,
+                Err(error) => {
+                    crate::file_chooser::report_error(&error);
+                    return;
+                }
+            };
+            let Some(path) = file.path() else { return };
+            let selected_track = track.clone();
+            let view = lyrics_view.clone();
+            let result_toast = toast.clone();
+            crate::background::run(
+                move || {
+                    let content =
+                        std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+                    crate::views::lyrics_view::store_lyrics(&selected_track, &content)?;
+                    Ok::<_, String>(())
+                },
+                move |result| match result {
+                    Ok(()) => {
+                        view.set_track(&track);
+                        show_toast(
+                            &result_toast,
+                            &crate::i18n::tr("Lyrics added for {title}")
+                                .replace("{title}", &track.display_title()),
+                        );
+                    }
+                    Err(error) => show_toast(
+                        &result_toast,
+                        &crate::i18n::tr("Could not add lyrics: {error}")
+                            .replace("{error}", &error),
+                    ),
+                },
+            );
+        },
+    );
+}
+
+fn paste_lyrics_dialog(
+    parent: &adw::ApplicationWindow,
+    toast: &adw::ToastOverlay,
+    lyrics_view: &crate::views::LyricsView,
+    track: Track,
+) {
+    let dialog = adw::MessageDialog::new(
+        Some(parent),
+        Some(&crate::i18n::tr("Paste lyrics")),
+        Some(&track.display_title()),
+    );
+    dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
+    dialog.add_response("save", &crate::i18n::tr("Save lyrics"));
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+
+    let content = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+    let note = gtk4::Label::new(Some(&crate::i18n::tr(
+        "Pasted lyrics are saved as plain text without synchronization",
+    )));
+    note.set_wrap(true);
+    note.set_halign(gtk4::Align::Start);
+    let editor = gtk4::TextView::new();
+    editor.set_wrap_mode(gtk4::WrapMode::WordChar);
+    editor.set_monospace(true);
+    let scroll = gtk4::ScrolledWindow::new();
+    scroll.set_min_content_height(280);
+    scroll.set_min_content_width(420);
+    scroll.set_child(Some(&editor));
+    content.append(&note);
+    content.append(&scroll);
+    dialog.set_extra_child(Some(&content));
+
+    let lyrics_view = lyrics_view.clone();
+    let toast = toast.clone();
+    dialog.connect_response(None, move |dialog, response| {
+        if response != "save" {
+            return;
+        }
+        let buffer = editor.buffer();
+        let (start, end) = buffer.bounds();
+        let text = buffer.text(&start, &end, true).to_string();
+        if text.trim().is_empty() {
+            show_toast(&toast, &crate::i18n::tr("Enter lyrics before saving"));
+            return;
+        }
+        let saved_track = track.clone();
+        let updated_track = track.clone();
+        let view = lyrics_view.clone();
+        let result_toast = toast.clone();
+        crate::background::run(
+            move || crate::views::lyrics_view::store_lyrics(&saved_track, &text),
+            move |result| match result {
+                Ok(()) => {
+                    view.set_track(&updated_track);
+                    show_toast(
+                        &result_toast,
+                        &crate::i18n::tr("Lyrics saved for {title}")
+                            .replace("{title}", &updated_track.display_title()),
+                    );
+                }
+                Err(error) => show_toast(
+                    &result_toast,
+                    &crate::i18n::tr("Could not save lyrics: {error}").replace("{error}", &error),
+                ),
+            },
+        );
+        dialog.close();
+    });
+    dialog.present();
+}
+
+fn open_track_web_search(
+    _parent: &adw::ApplicationWindow,
+    toast: &adw::ToastOverlay,
+    track: &Track,
+    image_search: bool,
+) {
+    let query = if image_search {
+        format!(
+            "{} {} {} album cover",
+            track.display_title(),
+            track.display_artist(),
+            track.metadata.album.as_deref().unwrap_or("")
+        )
+    } else {
+        format!(
+            "{} {} lyrics",
+            track.display_title(),
+            track.display_artist()
+        )
+    };
+    let encoded = gtk4::glib::uri_escape_string(query, None::<&str>, true);
+    let uri = if image_search {
+        format!("https://duckduckgo.com/?q={encoded}&iax=images&ia=images")
+    } else {
+        format!("https://duckduckgo.com/?q={encoded}")
+    };
+    if let Err(error) =
+        gtk4::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk4::gio::AppLaunchContext>)
+    {
+        show_toast(
+            toast,
+            &crate::i18n::tr("Could not open search: {error}")
+                .replace("{error}", &error.to_string()),
+        );
+    }
+}
+
 fn show_toast(overlay: &adw::ToastOverlay, message: &str) {
     let toast = adw::Toast::new(message);
 

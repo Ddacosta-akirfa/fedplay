@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type Activation = Rc<RefCell<Option<Rc<dyn Fn(Track, Vec<Track>)>>>>;
+type Exported = Rc<RefCell<Option<Rc<dyn Fn(usize)>>>>;
 
 #[derive(Clone)]
 pub struct PlaylistsView {
@@ -17,6 +18,7 @@ pub struct PlaylistsView {
     overview: gtk4::ListBox,
     detail: gtk4::Box,
     activation: Activation,
+    exported: Exported,
 }
 
 impl PlaylistsView {
@@ -60,6 +62,7 @@ impl PlaylistsView {
             overview,
             detail,
             activation: Rc::default(),
+            exported: Rc::default(),
         };
         let create_view = view.clone();
         create.connect_clicked(move |_| {
@@ -119,6 +122,10 @@ impl PlaylistsView {
         *self.activation.borrow_mut() = Some(Rc::new(callback));
     }
 
+    pub fn connect_exported(&self, callback: impl Fn(usize) + 'static) {
+        *self.exported.borrow_mut() = Some(Rc::new(callback));
+    }
+
     pub fn refresh(&self) {
         if self.refresh_pending.replace(true) {
             return;
@@ -156,7 +163,7 @@ impl PlaylistsView {
                 Some("favorites") => "starred-symbolic",
                 Some("recent") => "document-open-recent-symbolic",
                 Some("most_played") => "media-playback-start-symbolic",
-                _ => "queue-music-symbolic",
+                _ => "view-list-symbolic",
             };
             row.add_prefix(&gtk4::Image::from_icon_name(icon));
             if previous_smart != Some(smart) {
@@ -293,7 +300,9 @@ impl PlaylistsView {
         let export = gtk4::Button::from_icon_name("document-save-symbolic");
         crate::i18n::action_label(&export, "Export M3U8");
         let item = playlist.clone();
+        let exported = Rc::clone(&self.exported);
         export.connect_clicked(move |_| {
+            let exported = Rc::clone(&exported);
             let dialog = crate::file_chooser::dialog("Export M3U8 playlist");
             dialog.set_initial_name(Some(&format!("{}.m3u8", item.name)));
             let item = item.clone();
@@ -309,12 +318,16 @@ impl PlaylistsView {
                         }
                     };
                     let Some(path) = file.path() else { return };
+                    let exported = Rc::clone(&exported);
                     crate::background::library(
                         move |manager| manager.export_m3u8(&item, &path),
-                        |result| {
-                            if let Err(error) = result {
-                                eprintln!("Exportação: {error}");
+                        move |result| match result {
+                            Ok(count) => {
+                                if let Some(callback) = exported.borrow().as_ref() {
+                                    callback(count);
+                                }
                             }
+                            Err(error) => eprintln!("Exportação: {error}"),
                         },
                     );
                 },

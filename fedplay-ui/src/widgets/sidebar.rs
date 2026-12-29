@@ -52,10 +52,10 @@ impl Sidebar {
 
         // Itens de navegação (ordem define o índice: 0=Músicas, 1=Artistas, etc.)
         let nav_items = [
-            ("music-note-symbolic", "Músicas"),
-            ("person-symbolic", "Artistas"),
-            ("album-symbolic", "Álbuns"),
-            ("queue-music-symbolic", "Listas de Reprodução"),
+            ("audio-x-generic-symbolic", "Músicas"),
+            ("avatar-default-symbolic", "Artistas"),
+            ("media-optical-symbolic", "Álbuns"),
+            ("view-list-symbolic", "Listas de Reprodução"),
         ];
 
         for (icon_name, label) in nav_items {

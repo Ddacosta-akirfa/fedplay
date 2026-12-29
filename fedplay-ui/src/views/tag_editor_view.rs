@@ -84,7 +84,8 @@ impl TagEditorDialog {
 
         let change_cover_button = gtk4::Button::with_label(&crate::i18n::tr("Change cover"));
         change_cover_button.add_css_class("pill");
-        change_cover_button.set_tooltip_text(Some(&crate::i18n::tr("Select a JPEG or PNG image")));
+        change_cover_button
+            .set_tooltip_text(Some(&crate::i18n::tr("Select a WebP, JPEG or PNG image")));
         let pending_cover: Rc<RefCell<Option<Vec<u8>>>> = Rc::default();
         crate::artwork::request(&cover_image, &track.path, 150, true);
         let error_label = gtk4::Label::new(None);
@@ -97,9 +98,10 @@ impl TagEditorDialog {
         change_cover_button.connect_clicked(move |_| {
             let dialog = crate::file_chooser::dialog("Select cover");
             let filter = gtk4::FileFilter::new();
-            filter.set_name(Some(&crate::i18n::tr("JPEG and PNG")));
+            filter.set_name(Some(&crate::i18n::tr("WebP, JPEG and PNG")));
             filter.add_mime_type("image/jpeg");
             filter.add_mime_type("image/png");
+            filter.add_mime_type("image/webp");
             dialog.set_default_filter(Some(&filter));
             let pending = Rc::clone(&cover_pending);
             let preview = cover_preview.clone();
@@ -127,8 +129,12 @@ impl TagEditorDialog {
                         error.set_text(&crate::i18n::tr("Could not read the image."));
                         return;
                     };
-                    if !(bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"\x89PNG")) {
-                        error.set_text(&crate::i18n::tr("Select a JPEG or PNG image."));
+                    let is_jpeg = bytes.starts_with(&[0xff, 0xd8, 0xff]);
+                    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+                    let is_webp = bytes.starts_with(b"RIFF")
+                        && bytes.get(8..12).is_some_and(|kind| kind == b"WEBP");
+                    if !(is_jpeg || is_png || is_webp) {
+                        error.set_text(&crate::i18n::tr("Select a WebP, JPEG or PNG image."));
                         return;
                     }
                     let Some(pixbuf) = decode_image(&bytes) else {

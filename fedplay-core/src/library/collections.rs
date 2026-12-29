@@ -89,8 +89,12 @@ impl LibraryManager {
     pub fn add_playlist_track(&self, playlist: i64, track: u64) -> rusqlite::Result<()> {
         self.database().connection().execute(
             "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, created_at)
-             SELECT ?1, ?2, COALESCE(MAX(position), -1) + 1, unixepoch()
-             FROM playlist_tracks WHERE playlist_id = ?1",
+             VALUES (
+                 ?1,
+                 ?2,
+                 COALESCE((SELECT MAX(position) + 1 FROM playlist_tracks WHERE playlist_id = ?1), 0),
+                 unixepoch()
+             )",
             params![playlist, track as i64],
         )?;
         Ok(())
@@ -148,17 +152,70 @@ impl LibraryManager {
         Ok((id, skipped))
     }
 
-    pub fn export_m3u8(&self, playlist: &Playlist, path: &std::path::Path) -> Result<(), String> {
+    pub fn export_m3u8(
+        &self,
+        playlist: &Playlist,
+        path: &std::path::Path,
+    ) -> Result<usize, String> {
         let mut text = String::from("#EXTM3U\n");
-        for track in self.playlist_tracks(playlist)? {
-            let title = track.display_title().replace(['\n', '\r'], " ");
-            let artist = track.display_artist().replace(['\n', '\r'], " ");
-            let seconds = track.metadata.duration_ms.map_or(-1, |d| (d / 1000) as i64);
+        let entries = if playlist.system_key.is_none() {
+            let connection = self.database().connection();
+            let mut statement = connection
+                .prepare(
+                    "SELECT t.path, t.title, ar.name, t.duration_ms
+                     FROM playlist_tracks pt
+                     JOIN tracks t ON t.id = pt.track_id
+                     JOIN artists ar ON ar.id = t.artist_id
+                     WHERE pt.playlist_id = ?1
+                     ORDER BY pt.position",
+                )
+                .map_err(|error| error.to_string())?;
+            statement
+                .query_map([playlist.id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                    ))
+                })
+                .map_err(|error| error.to_string())?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|error| error.to_string())?
+        } else {
+            self.playlist_tracks(playlist)?
+                .into_iter()
+                .map(|track| {
+                    (
+                        track.path.to_string_lossy().into_owned(),
+                        Some(track.display_title()),
+                        track.display_artist(),
+                        track
+                            .metadata
+                            .duration_ms
+                            .and_then(|ms| i64::try_from(ms).ok()),
+                    )
+                })
+                .collect()
+        };
+        let count = entries.len();
+        for (path, title, artist, duration) in entries {
+            let title = title.unwrap_or_else(|| {
+                std::path::Path::new(&path)
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Untitled track")
+                    .to_string()
+            });
+            let title = title.replace(['\n', '\r'], " ");
+            let artist = artist.replace(['\n', '\r'], " ");
+            let seconds = duration.map_or(-1, |d| d / 1000);
             text.push_str(&format!("#EXTINF:{seconds},{artist} - {title}\n"));
-            text.push_str(&track.path.to_string_lossy());
+            text.push_str(&path);
             text.push('\n');
         }
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        std::fs::write(path, text).map_err(|e| e.to_string())?;
+        Ok(count)
     }
 
     pub fn is_favorite(&self, track: u64) -> rusqlite::Result<bool> {

@@ -209,16 +209,54 @@ impl CollectionView {
         let view = self.clone();
         back.connect_clicked(move |_| view.render());
         self.content.append(&back);
-        self.content.append(&section_label(album));
+        let hero = gtk4::Box::new(gtk4::Orientation::Horizontal, 18);
+        hero.add_css_class("artist-hero");
+        hero.append(&cover_for(tracks.first(), 176, false));
+        let info = gtk4::Box::new(gtk4::Orientation::Vertical, 7);
+        info.set_valign(gtk4::Align::Center);
+        let title = gtk4::Label::new(Some(album));
+        title.add_css_class("hero-title");
+        title.set_halign(gtk4::Align::Start);
+        title.set_wrap(true);
+        info.append(&title);
+        if let Some(track) = tracks.first() {
+            info.append(&muted_label(&crate::i18n::artist_name(
+                &track.display_artist(),
+            )));
+        }
+        info.append(&muted_label(&crate::i18n::tracks(tracks.len())));
+        hero.append(&info);
+        self.content.append(&hero);
         let list = gtk4::ListBox::new();
         list.add_css_class("sound-list");
+        list.set_selection_mode(gtk4::SelectionMode::Single);
         let tracks = tracks.to_vec();
         for (index, track) in tracks.iter().enumerate() {
             let row = gtk4::ListBoxRow::new();
-            let label =
-                gtk4::Label::new(Some(&format!("{}   {}", index + 1, track.display_title())));
+            row.add_css_class("album-track-row");
+            let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 14);
+            line.set_margin_start(14);
+            line.set_margin_end(14);
+            line.set_margin_top(10);
+            line.set_margin_bottom(10);
+            let number = gtk4::Label::new(Some(&(index + 1).to_string()));
+            number.add_css_class("numeric-mono");
+            number.set_width_chars(3);
+            line.append(&number);
+            let label = gtk4::Label::new(Some(&track.display_title()));
             label.set_halign(gtk4::Align::Start);
-            row.set_child(Some(&label));
+            label.set_hexpand(true);
+            label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            line.append(&label);
+            if let Some(duration) = track.metadata.duration_ms {
+                let duration = duration / 1000;
+                let duration =
+                    gtk4::Label::new(Some(&format!("{}:{:02}", duration / 60, duration % 60)));
+                duration.add_css_class("numeric-mono");
+                duration.add_css_class("dim-label");
+                line.append(&duration);
+            }
+            row.set_child(Some(&line));
             list.append(&row);
         }
         let play = Rc::clone(&self.play);
@@ -235,7 +273,7 @@ impl CollectionView {
 
 pub fn cover_for(track: Option<&Track>, size: i32, round: bool) -> gtk4::Image {
     let image = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
-    image.set_pixel_size(size.min(48));
+    image.set_pixel_size(size);
     image.set_size_request(size, size);
     image.add_css_class(if round { "round-cover" } else { "cover" });
     if let Some(track) = track {
@@ -251,7 +289,7 @@ fn album_card(album: &str, artist: &str, tracks: &[Track]) -> gtk4::Button {
     ))]);
     button.add_css_class("album-card");
     let box_ = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
-    box_.append(&cover_for(tracks.first(), 190, false));
+    box_.append(&cover_for(tracks.first(), 260, false));
     for (text, class) in [
         (album.to_string(), "track-title"),
         (artist.to_string(), "track-artist"),

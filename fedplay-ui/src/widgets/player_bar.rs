@@ -19,6 +19,10 @@ pub struct PlayerBar {
     shuffle_button: gtk4::Button,
     repeat_button: gtk4::Button,
     favorite_button: gtk4::Button,
+    add_playlist_button: gtk4::Button,
+    lyrics_button: gtk4::Button,
+    track_changed: Rc<RefCell<Option<Rc<dyn Fn(Track)>>>>,
+    progress_changed: Rc<RefCell<Option<Rc<dyn Fn(u64)>>>>,
     current_track: Rc<RefCell<Option<Track>>>,
     shuffle_enabled: Rc<RefCell<bool>>,
     repeat_mode: Rc<RefCell<RepeatMode>>,
@@ -40,7 +44,7 @@ impl PlayerBar {
 
         // Coluna esquerda: capa + info
         let info_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-        info_box.set_hexpand(true);
+        info_box.set_size_request(310, -1);
         info_box.set_halign(gtk4::Align::Start);
 
         // Capa da música (agora guardamos a referência)
@@ -55,11 +59,13 @@ impl PlayerBar {
         title_label.add_css_class("body-medium");
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title_label.set_halign(gtk4::Align::Start);
+        title_label.set_max_width_chars(28);
 
         let artist_label = gtk4::Label::new(Some("Fedplay"));
         artist_label.add_css_class("dim-label");
         artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         artist_label.set_halign(gtk4::Align::Start);
+        artist_label.set_max_width_chars(28);
 
         text_box.append(&title_label);
         text_box.append(&artist_label);
@@ -67,6 +73,7 @@ impl PlayerBar {
         details_label.add_css_class("dim-label");
         details_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         details_label.set_halign(gtk4::Align::Start);
+        details_label.set_max_width_chars(36);
         text_box.append(&details_label);
 
         info_box.append(&cover_image);
@@ -82,6 +89,9 @@ impl PlayerBar {
         let shuffle_button = gtk4::Button::from_icon_name("media-playlist-shuffle-symbolic");
         shuffle_button.add_css_class("control-button");
         crate::i18n::action_label(&shuffle_button, "Shuffle playback");
+        let lyrics_button = gtk4::Button::from_icon_name("format-text-plaintext-symbolic");
+        lyrics_button.add_css_class("control-button");
+        crate::i18n::action_label(&lyrics_button, "Show lyrics");
 
         let prev_button = gtk4::Button::from_icon_name("media-skip-backward-symbolic");
         prev_button.add_css_class("control-button");
@@ -102,6 +112,9 @@ impl PlayerBar {
         let favorite_button = gtk4::Button::from_icon_name("non-starred-symbolic");
         favorite_button.add_css_class("control-button");
         crate::i18n::action_label(&favorite_button, "Favorite this track");
+        let add_playlist_button = gtk4::Button::from_icon_name("list-add-symbolic");
+        add_playlist_button.add_css_class("control-button");
+        crate::i18n::action_label(&add_playlist_button, "Add to playlist");
 
         // Lógica do Shuffle
         let shuffle_enabled = Rc::new(RefCell::new(false));
@@ -215,12 +228,14 @@ impl PlayerBar {
             );
         });
 
+        buttons_box.append(&lyrics_button);
         buttons_box.append(&shuffle_button);
         buttons_box.append(&prev_button);
         buttons_box.append(&play_button);
         buttons_box.append(&next_button);
         buttons_box.append(&repeat_button);
         buttons_box.append(&favorite_button);
+        buttons_box.append(&add_playlist_button);
 
         // Slider de progresso
         let progress_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -270,7 +285,7 @@ impl PlayerBar {
         // Coluna direita: ações
         let actions_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         actions_box.set_halign(gtk4::Align::End);
-        actions_box.set_hexpand(true);
+        actions_box.set_size_request(190, -1);
 
         let volume_icon = gtk4::Image::from_icon_name("audio-volume-high-symbolic");
         let volume_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 1.0, 0.05);
@@ -294,9 +309,12 @@ impl PlayerBar {
         edit.set_action_name(Some("win.edit-tags"));
         actions_box.append(&edit);
 
-        bar.append(&info_box);
-        bar.append(&controls_box);
-        bar.append(&actions_box);
+        let layout = gtk4::CenterBox::new();
+        layout.set_hexpand(true);
+        layout.set_start_widget(Some(&info_box));
+        layout.set_center_widget(Some(&controls_box));
+        layout.set_end_widget(Some(&actions_box));
+        bar.append(&layout);
 
         Self {
             widget: bar,
@@ -310,6 +328,10 @@ impl PlayerBar {
             shuffle_button,
             repeat_button,
             favorite_button,
+            add_playlist_button,
+            lyrics_button,
+            track_changed: Rc::default(),
+            progress_changed: Rc::default(),
             current_track,
             shuffle_enabled,
             repeat_mode,
@@ -346,6 +368,27 @@ impl PlayerBar {
         });
     }
 
+    pub fn connect_add_to_playlist(&self, callback: impl Fn(Track) + 'static) {
+        let current = Rc::clone(&self.current_track);
+        self.add_playlist_button.connect_clicked(move |_| {
+            if let Some(track) = current.borrow().clone().filter(|track| track.id != 0) {
+                callback(track);
+            }
+        });
+    }
+
+    pub fn connect_show_lyrics(&self, callback: impl Fn() + 'static) {
+        self.lyrics_button.connect_clicked(move |_| callback());
+    }
+
+    pub fn connect_track_changed(&self, callback: impl Fn(Track) + 'static) {
+        *self.track_changed.borrow_mut() = Some(Rc::new(callback));
+    }
+
+    pub fn connect_progress_changed(&self, callback: impl Fn(u64) + 'static) {
+        *self.progress_changed.borrow_mut() = Some(Rc::new(callback));
+    }
+
     /// Atualiza as informações da faixa na interface
     pub fn set_track(&self, track: &Track) {
         self.track_revision
@@ -376,6 +419,9 @@ impl PlayerBar {
             .as_ref()
             .is_none_or(|old| old.path != track.path);
         *self.current_track.borrow_mut() = Some(track.clone());
+        if let Some(callback) = self.track_changed.borrow().as_ref().cloned() {
+            callback(track.clone());
+        }
         let generation = self.favorite_generation.get().wrapping_add(1);
         self.favorite_generation.set(generation);
         *self.is_favorite.borrow_mut() = false;
@@ -444,6 +490,9 @@ impl PlayerBar {
 
         self.current_time.set_text(&format_time(position_ms));
         self.total_time.set_text(&format_time(duration_ms));
+        if let Some(callback) = self.progress_changed.borrow().as_ref().cloned() {
+            callback(position_ms);
+        }
 
         self.updating_progress.set(false);
     }

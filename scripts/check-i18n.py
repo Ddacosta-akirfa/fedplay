@@ -18,6 +18,19 @@ messages.update({
     "Shuffle playback", "Favorite this track", "Remove from favorites",
     "Move track up", "Move track down", "Previous section", "Next section",
     "SMART PLAYLISTS", "MY PLAYLISTS", "Title", "Artist", "Album",
+    "Add to playlist", "Choose playlist", "Or create a new playlist",
+    "New playlist name", "Added to playlist: {name}",
+    "Could not load playlists: {error}", "Could not add track to playlist: {error}",
+    "{n} track exported",
+    "Add lyrics", "Search lyrics online", "Search cover online", "Show lyrics",
+    "Back to All Music", "Synchronized Lyrics", "Add or open LRC file",
+    "Auto-scroll", "No LRC file found next to this track", "LRC lyrics",
+    "Lyrics added for {title}", "Could not add lyrics: {error}",
+    "Could not open search: {error}", "Duration", "Format",
+    "Paste lyrics", "Save lyrics",
+    "Pasted lyrics are saved as plain text without synchronization",
+    "Enter lyrics before saving", "Lyrics saved for {title}",
+    "Could not save lyrics: {error}",
 })
 
 def fields(value):
@@ -38,4 +51,5 @@ with tempfile.TemporaryDirectory() as temp:
             if key and fields(key) != fields(value):
                 raise SystemExit(f"{language}: parâmetros diferentes em {key!r}")
         assert catalog.ngettext("{n} track", "{n} tracks", 1) != catalog.ngettext("{n} track", "{n} tracks", 2)
+        assert catalog.ngettext("{n} track exported", "{n} tracks exported", 1) != catalog.ngettext("{n} track exported", "{n} tracks exported", 2)
         print(f"{language}: {len(messages)} mensagens verificadas")

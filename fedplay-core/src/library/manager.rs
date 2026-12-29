@@ -269,6 +269,38 @@ impl LibraryManager {
         Ok(tracks)
     }
 
+    /// Reexamina as pastas monitorizadas, descobrindo faixas novas e ocultando as removidas.
+    pub fn refresh_watched_directories(&self) -> Result<(), LibraryError> {
+        let directories: Vec<(i64, String)> = {
+            let connection = self.database.connection();
+            let mut statement = connection.prepare("SELECT id, path FROM watched_directories")?;
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        };
+
+        for (id, raw_path) in directories {
+            let path = Path::new(&raw_path);
+            match std::fs::metadata(path) {
+                Ok(metadata) if metadata.is_dir() => {
+                    self.import_directory(path)?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    self.database.connection().execute(
+                        "UPDATE tracks
+                         SET missing_since = ?1, updated_at = ?1
+                         WHERE directory_id = ?2 AND missing_since IS NULL",
+                        params![current_timestamp(), id],
+                    )?;
+                }
+                // Uma pasta inacessível ou substituída por um ficheiro não deve
+                // fazer desaparecer todas as suas faixas da biblioteca.
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Obtém apenas as faixas pedidas, preservando a ordem dos IDs.
     pub(super) fn tracks_by_ids(&self, ids: &[i64]) -> Result<Vec<Track>, LibraryError> {
         use std::collections::HashMap;
