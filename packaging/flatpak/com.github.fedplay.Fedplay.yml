@@ -1,0 +1,30 @@
+app-id: com.github.fedplay.Fedplay
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: fedplay
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --share=network
+  - --filesystem=xdg-music
+  - --own-name=org.mpris.MediaPlayer2.Fedplay
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/fedplay/cargo
+modules:
+  - name: fedplay
+    buildsystem: simple
+    build-commands:
+      - cargo --config=packaging/cargo-config.toml build --release --locked --offline
+      - bash packaging/install-data.sh /app
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fedplay
+Comment=Local music player
+Comment[pt_BR]=Reprodutor de música local
+Exec=fedplay
+Icon=com.github.fedplay.Fedplay
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupNotify=true
+DBusActivatable=true
