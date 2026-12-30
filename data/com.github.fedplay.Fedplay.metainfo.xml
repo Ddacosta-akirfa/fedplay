@@ -14,4 +14,11 @@
   </description>
   <launchable type="desktop-id">com.github.fedplay.Fedplay.desktop</launchable>
   <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-30">
+      <description>
+        <p>Lançamento inicial do Fedplay.</p>
+      </description>
+    </release>
+  </releases>
 </component>

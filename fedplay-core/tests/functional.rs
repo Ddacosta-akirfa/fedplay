@@ -40,6 +40,44 @@ fn metadata_and_cover_round_trip() {
 }
 
 #[test]
+fn multiple_tracks_keep_individual_tags_and_covers_after_reopening() {
+    let dir = std::env::temp_dir().join(format!("fedplay-batch-tags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cover = std::fs::read(fixture("cover.png")).unwrap();
+    let mut tracks = Vec::new();
+
+    for (name, title) in [("tone-8k.mp3", "Faixa MP3"), ("tone-48k.m4a", "Faixa M4A")] {
+        let path = dir.join(name);
+        std::fs::copy(fixture(name), &path).unwrap();
+        let metadata = TrackMetadata {
+            title: Some(title.into()),
+            artist: Some("Artista".into()),
+            ..Default::default()
+        };
+        write_metadata(&path, &metadata).unwrap();
+        write_cover(&path, &cover).unwrap();
+        tracks.push((path, title));
+    }
+
+    for (path, _) in &tracks {
+        let mut metadata = read_metadata(path).unwrap();
+        metadata.album = Some("Álbum comum".into());
+        metadata.year = Some(2026);
+        write_metadata(path, &metadata).unwrap();
+    }
+
+    for (path, title) in &tracks {
+        let metadata = read_metadata(path).unwrap();
+        assert_eq!(metadata.title.as_deref(), Some(*title));
+        assert_eq!(metadata.artist.as_deref(), Some("Artista"));
+        assert_eq!(metadata.album.as_deref(), Some("Álbum comum"));
+        assert_eq!(metadata.year, Some(2026));
+        assert_eq!(read_cover(path).unwrap().as_deref(), Some(cover.as_slice()));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn collections_persist_and_reorder() {
     let manager = LibraryManager::new(Database::new(":memory:").unwrap());
     let a = fixture("tone-8k.mp3");

@@ -77,7 +77,7 @@ O **Fedplay** é um reprodutor de áudio nativo para o ecossistema Fedora Linux,
 | RNF05 | **Suporte a Wayland**                   | 100% compatível, sem dependência de X11.                                                                 |
 | RNF06 | **Acessibilidade**                      | Conformidade com WCAG 2.1 nível AA; navegação completa por teclado; suporte a leitores de tela (AT-SPI). |
 | RNF07 | **Internacionalização (i18n)**          | Suporte a múltiplos idiomas via gettext; inglês e português brasileiro como idiomas base.                |
-| RNF08 | **Segurança**                           | Nenhum dado do usuário deve ser transmitido pela rede (aplicação 100% offline).                          |
+| RNF08 | **Privacidade**                        | A reprodução e a biblioteca funcionam offline. A pesquisa online pode ser desativada nas preferências. Ao pesquisar letras ou capas, o título, artista e álbum podem ser enviados ao serviço escolhido. |
 | RNF09 | **Confiabilidade**                      | Taxa de falhas (crash) inferior a 0.1% em uso contínuo de 24h.                                           |
 | RNF10 | **Manutenibilidade**                    | Cobertura de testes unitários ≥ 70%; documentação técnica em Markdown.                                   |
 

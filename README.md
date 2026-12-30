@@ -15,13 +15,14 @@ cargo test --workspace
 
 - Importe uma pasta pelo botão de pasta ou arraste ficheiros e pastas para a janela.
 - Use a pesquisa para filtrar por título, artista, álbum ou género.
-- Ative uma faixa com duplo clique ou Enter para a reproduzir.
+- Clique numa faixa em All Music ou use Enter para a reproduzir.
 - Selecione uma faixa e abra o editor para alterar as tags e a capa. Os botões de desfazer e refazer mantêm o histórico de edições de texto durante a sessão.
 - Na página de playlists pode criar, renomear, excluir e ordenar listas, importar e exportar M3U8.
 - O botão de estrela guarda a faixa nas favoritas. As listas automáticas mostram favoritas e histórico.
-- As preferências permitem escolher o tema do sistema, claro ou escuro.
+- As preferências permitem escolher o tema, o idioma, as pastas de música e a opção de pesquisa online.
+- Na vista de letras, abra ou cole letras, ou pesquise no LRCLIB. A pesquisa de capas abre o Google Images no navegador para escolher uma imagem e aplicá-la no editor.
 
-Os atalhos incluem Espaço, Ctrl+Seta direita, Ctrl+Seta esquerda, Ctrl+F, Ctrl+E, Ctrl+vírgula e R.
+Os atalhos incluem Espaço, Ctrl+Seta direita, Ctrl+Seta esquerda, Ctrl+F, Ctrl+E, Ctrl+I, Ctrl+vírgula, R, M e A. Ctrl+I abre os metadados da faixa no leitor. M alterna o silêncio e A abre as letras.
 
 ## Estrutura
 
@@ -44,6 +45,7 @@ O teste D-Bus requer uma sessão local. Os testes de metadados usam pequenos ton
 
 As instruções de tradução e validação de acessibilidade estão em [docs/accessibility-i18n.md](docs/accessibility-i18n.md).
 Os detalhes de integração estão em [docs/system-integration.md](docs/system-integration.md).
+O roteiro de validação e a checklist de distribuição estão em [docs/release-validation.md](docs/release-validation.md).
 
 ## Empacotamento
 
