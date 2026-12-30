@@ -2,8 +2,9 @@
 
 use fedplay_core::Track;
 use gtk4::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 type TrackHandler = Rc<RefCell<Option<Rc<dyn Fn(Track)>>>>;
 
@@ -14,6 +15,7 @@ struct TrackActions {
     paste_lyrics: TrackHandler,
     search_lyrics: TrackHandler,
     search_cover: TrackHandler,
+    open_artist: TrackHandler,
 }
 
 /// Vista da biblioteca de músicas.
@@ -21,13 +23,16 @@ pub struct LibraryView {
     pub widget: gtk4::Box,
     column_view: gtk4::ColumnView,
     model: gtk4::StringList,
-    selection: gtk4::SingleSelection,
+    selection: gtk4::MultiSelection,
+    selected_track_ids: Rc<RefCell<std::collections::HashSet<u64>>>,
+    query: RefCell<String>,
+    scrolled: gtk4::ScrolledWindow,
     tracks: Rc<RefCell<Vec<Track>>>,
     all_tracks: Rc<RefCell<Vec<Track>>>,
-    search: gtk4::SearchEntry,
     import_button: gtk4::Button,
     count_label: gtk4::Label,
     actions: Rc<TrackActions>,
+    manual_sort: Cell<Option<u8>>,
 }
 
 impl LibraryView {
@@ -35,9 +40,8 @@ impl LibraryView {
     pub fn new() -> Self {
         let model = gtk4::StringList::new(&[]);
         let sorted_model = gtk4::SortListModel::new(Some(model.clone()), None::<gtk4::Sorter>);
-        let selection = gtk4::SingleSelection::new(Some(sorted_model.clone()));
-        selection.set_autoselect(false);
-        selection.set_can_unselect(true);
+        let selection = gtk4::MultiSelection::new(Some(sorted_model.clone()));
+        let selected_track_ids = Rc::new(RefCell::new(std::collections::HashSet::new()));
 
         let column_view = gtk4::ColumnView::new(Some(selection.clone()));
         column_view.add_css_class("library-table");
@@ -47,6 +51,10 @@ impl LibraryView {
         let tracks = Rc::new(RefCell::new(Vec::<Track>::new()));
         let all_tracks = Rc::new(RefCell::new(Vec::<Track>::new()));
         let actions = Rc::new(TrackActions::default());
+        column_view.append_column(&selection_column(
+            selection.clone(),
+            Rc::clone(&selected_track_ids),
+        ));
         for (heading, width, expand, field, cell) in [
             (
                 "Title",
@@ -95,6 +103,7 @@ impl LibraryView {
                 cell,
                 heading == "Format",
                 heading == "Duration",
+                (heading == "Artist").then(|| Rc::clone(&actions.open_artist)),
             );
             column_view.append_column(&column);
         }
@@ -105,29 +114,6 @@ impl LibraryView {
             sorted_model.set_sorter(Some(&sorter));
         }
         column_view.set_single_click_activate(true);
-
-        let search = gtk4::SearchEntry::new();
-        search.set_placeholder_text(Some(&crate::i18n::tr(
-            "Search title, artist, album or genre",
-        )));
-        search.set_visible(false);
-        search.set_margin_start(16);
-        search.set_margin_end(16);
-        search.set_margin_top(8);
-
-        let visible_tracks = Rc::clone(&tracks);
-        let all_for_search = Rc::clone(&all_tracks);
-        let model_for_search = model.clone();
-        search.connect_search_changed(move |entry| {
-            let query = entry.text().trim().to_lowercase();
-            let filtered = all_for_search
-                .borrow()
-                .iter()
-                .filter(|track| matches_search(track, &query))
-                .cloned()
-                .collect();
-            render_tracks(&model_for_search, &visible_tracks, filtered);
-        });
 
         let status = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         status.set_margin_start(16);
@@ -171,7 +157,6 @@ impl LibraryView {
         panel.append(&import_button);
 
         let widget = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        widget.append(&search);
         widget.append(&status);
         widget.append(&scrolled);
         widget.append(&panel);
@@ -181,12 +166,15 @@ impl LibraryView {
             column_view,
             model,
             selection,
+            selected_track_ids,
+            query: RefCell::new(String::new()),
+            scrolled,
             tracks,
             all_tracks,
-            search,
             import_button,
             count_label,
             actions,
+            manual_sort: Cell::new(None),
         }
     }
 
@@ -201,28 +189,22 @@ impl LibraryView {
         });
     }
 
-    pub fn get_selected_track(&self) -> Option<Track> {
-        track_for_item(self.selection.selected_item(), &self.tracks)
+    pub fn get_selected_tracks(&self) -> Vec<Track> {
+        let selected = self.selected_track_ids.borrow();
+        self.tracks
+            .borrow()
+            .iter()
+            .filter(|track| selected.contains(&track.id))
+            .cloned()
+            .collect()
     }
 
     pub fn sort_by(&self, field: u8) {
+        self.manual_sort.set(Some(field));
+        self.column_view
+            .sort_by_column(None, gtk4::SortType::Ascending);
         let mut tracks = self.all_tracks.borrow().clone();
-        tracks.sort_by_key(|track| match field {
-            1 => (
-                track.display_artist().to_lowercase(),
-                track.display_title().to_lowercase(),
-            ),
-            2 => (
-                track
-                    .metadata
-                    .album
-                    .clone()
-                    .unwrap_or_default()
-                    .to_lowercase(),
-                track.display_title().to_lowercase(),
-            ),
-            _ => (track.display_title().to_lowercase(), String::new()),
-        });
+        sort_tracks(&mut tracks, field);
         self.set_tracks(tracks);
     }
 
@@ -250,32 +232,16 @@ impl LibraryView {
         *self.actions.search_cover.borrow_mut() = Some(Rc::new(callback));
     }
 
+    pub fn connect_artist_activated(&self, callback: impl Fn(Track) + 'static) {
+        *self.actions.open_artist.borrow_mut() = Some(Rc::new(callback));
+    }
+
     pub fn set_query(&self, query: &str) {
-        self.search.set_visible(true);
-        self.search.set_text(query);
-    }
-
-    pub fn show_search(&self, visible: bool) {
-        self.search.set_visible(visible);
-        if visible {
-            self.search.grab_focus();
-        } else {
-            self.search.set_text("");
-        }
-    }
-
-    pub fn tracks_snapshot(&self) -> Vec<Track> {
-        self.all_tracks.borrow().clone()
-    }
-
-    pub fn set_tracks(&self, new_tracks: Vec<Track>) {
-        if *self.all_tracks.borrow() == new_tracks {
+        let query = query.trim().to_lowercase();
+        if *self.query.borrow() == query {
             return;
         }
-        self.count_label
-            .set_text(&crate::i18n::tracks(new_tracks.len()));
-        *self.all_tracks.borrow_mut() = new_tracks;
-        let query = self.search.text().trim().to_lowercase();
+        *self.query.borrow_mut() = query.clone();
         let filtered = self
             .all_tracks
             .borrow()
@@ -285,6 +251,64 @@ impl LibraryView {
             .collect();
         render_tracks(&self.model, &self.tracks, filtered);
     }
+
+    pub fn tracks_snapshot(&self) -> Vec<Track> {
+        self.all_tracks.borrow().clone()
+    }
+
+    pub fn set_tracks(&self, mut new_tracks: Vec<Track>) {
+        if let Some(field) = self.manual_sort.get() {
+            sort_tracks(&mut new_tracks, field);
+        }
+        if *self.all_tracks.borrow() == new_tracks {
+            return;
+        }
+        let selected_ids = self.selected_track_ids.borrow().clone();
+        let scroll_position = self.scrolled.vadjustment().value();
+        self.count_label
+            .set_text(&crate::i18n::tracks(new_tracks.len()));
+        *self.all_tracks.borrow_mut() = new_tracks;
+        let query = self.query.borrow().clone();
+        let filtered = self
+            .all_tracks
+            .borrow()
+            .iter()
+            .filter(|track| matches_search(track, &query))
+            .cloned()
+            .collect();
+        render_tracks(&self.model, &self.tracks, filtered);
+        self.selection.unselect_all();
+        for position in 0..self.selection.n_items() {
+            if track_for_item(self.selection.item(position), &self.tracks)
+                .is_some_and(|track| selected_ids.contains(&track.id))
+            {
+                self.selection.select_item(position, false);
+            }
+        }
+        let adjustment = self.scrolled.vadjustment();
+        gtk4::glib::timeout_add_local_once(Duration::from_millis(60), move || {
+            adjustment.set_value(scroll_position);
+        });
+    }
+}
+
+fn sort_tracks(tracks: &mut [Track], field: u8) {
+    tracks.sort_by_key(|track| match field {
+        1 => (
+            track.display_artist().to_lowercase(),
+            track.display_title().to_lowercase(),
+        ),
+        2 => (
+            track
+                .metadata
+                .album
+                .clone()
+                .unwrap_or_default()
+                .to_lowercase(),
+            track.display_title().to_lowercase(),
+        ),
+        _ => (track.display_title().to_lowercase(), String::new()),
+    });
 }
 
 fn text_column(
@@ -296,8 +320,10 @@ fn text_column(
     value: Box<dyn Fn(&Track) -> String>,
     badge: bool,
     right_align: bool,
+    activate: Option<TrackHandler>,
 ) -> gtk4::ColumnViewColumn {
     let factory = gtk4::SignalListItemFactory::new();
+    let setup_tracks = Rc::clone(&tracks);
     factory.connect_setup(move |_, object| {
         let Some(item) = object.downcast_ref::<gtk4::ListItem>() else {
             return;
@@ -321,7 +347,25 @@ fn text_column(
         if right_align {
             label.add_css_class("numeric-mono");
         }
-        item.set_child(Some(&label));
+        if let Some(activate) = activate.clone() {
+            let button = gtk4::Button::new();
+            button.add_css_class("flat");
+            button.set_halign(gtk4::Align::Start);
+            button.set_child(Some(&label));
+            let list_item = item.clone();
+            let tracks = Rc::clone(&setup_tracks);
+            button.connect_clicked(move |_| {
+                let Some(track) = track_for_item(list_item.item(), &tracks) else {
+                    return;
+                };
+                if let Some(callback) = activate.borrow().as_ref().cloned() {
+                    callback(track);
+                }
+            });
+            item.set_child(Some(&button));
+        } else {
+            item.set_child(Some(&label));
+        }
     });
     let bind_tracks = Rc::clone(&tracks);
     factory.connect_bind(move |_, object| {
@@ -331,10 +375,17 @@ fn text_column(
         let Some(track) = track_for_item(item.item(), &bind_tracks) else {
             return;
         };
-        if let Some(label) = item
-            .child()
-            .and_then(|child| child.downcast::<gtk4::Label>().ok())
-        {
+        let label = item.child().and_then(|child| {
+            child.clone().downcast::<gtk4::Label>().ok().or_else(|| {
+                child
+                    .downcast::<gtk4::Button>()
+                    .ok()?
+                    .child()?
+                    .downcast::<gtk4::Label>()
+                    .ok()
+            })
+        });
+        if let Some(label) = label {
             label.set_text(&value(&track));
         }
     });
@@ -344,6 +395,80 @@ fn text_column(
     column.set_fixed_width(width);
     column.set_resizable(true);
     column.set_expand(expand);
+    column
+}
+
+fn selection_column(
+    selection: gtk4::MultiSelection,
+    selected_track_ids: Rc<RefCell<std::collections::HashSet<u64>>>,
+) -> gtk4::ColumnViewColumn {
+    let factory = gtk4::SignalListItemFactory::new();
+    let setup_selection = selection.clone();
+    factory.connect_setup(move |_, object| {
+        let Some(item) = object.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let check = gtk4::CheckButton::new();
+        check.set_halign(gtk4::Align::Center);
+        check.set_valign(gtk4::Align::Center);
+        crate::i18n::action_label(&check, "Select track");
+        let row = item.clone();
+        let selection = setup_selection.clone();
+        let selected_ids = Rc::clone(&selected_track_ids);
+        let syncing = Rc::new(Cell::new(false));
+        let syncing_for_toggle = Rc::clone(&syncing);
+        let selected_ids_for_toggle = Rc::clone(&selected_ids);
+        check.connect_toggled(move |check| {
+            if syncing_for_toggle.get() {
+                return;
+            }
+            let position = row.position();
+            let Some(id) = row
+                .item()
+                .and_downcast::<gtk4::StringObject>()
+                .and_then(|item| item.string().parse::<u64>().ok())
+            else {
+                return;
+            };
+            if check.is_active() {
+                selected_ids_for_toggle.borrow_mut().insert(id);
+                if position == u32::MAX {
+                    return;
+                }
+                selection.select_item(position, false);
+            } else {
+                selected_ids_for_toggle.borrow_mut().remove(&id);
+                if position != u32::MAX {
+                    selection.unselect_item(position);
+                }
+            }
+        });
+        let click_check = check.clone();
+        let click = gtk4::GestureClick::new();
+        click.set_button(1);
+        click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        click.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+            click_check.set_active(!click_check.is_active());
+        });
+        check.add_controller(click);
+        let check_for_item = check.clone();
+        let syncing_for_item = Rc::clone(&syncing);
+        item.connect_item_notify(move |item| {
+            let selected = item
+                .item()
+                .and_downcast::<gtk4::StringObject>()
+                .and_then(|item| item.string().parse::<u64>().ok())
+                .is_some_and(|id| selected_ids.borrow().contains(&id));
+            syncing_for_item.set(true);
+            check_for_item.set_active(selected);
+            syncing_for_item.set(false);
+        });
+        item.set_child(Some(&check));
+    });
+    let column = gtk4::ColumnViewColumn::new(None, Some(factory));
+    column.set_fixed_width(42);
+    column.set_resizable(false);
     column
 }
 
@@ -401,7 +526,7 @@ fn track_for_item(
 }
 
 fn action_column(
-    selection: gtk4::SingleSelection,
+    selection: gtk4::MultiSelection,
     tracks: Rc<RefCell<Vec<Track>>>,
     actions: Rc<TrackActions>,
 ) -> gtk4::ColumnViewColumn {
@@ -420,7 +545,9 @@ fn action_column(
         edit.add_css_class("flat");
         let selected_item = item.clone();
         let selection = selection.clone();
-        edit.connect_clicked(move |_| selection.set_selected(selected_item.position()));
+        edit.connect_clicked(move |_| {
+            selection.select_item(selected_item.position(), true);
+        });
         edit.set_action_name(Some("win.edit-tags"));
         menu_content.append(&edit);
         for (label, handler) in [

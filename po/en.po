@@ -271,8 +271,6 @@ msgstr "Select audio file"
 msgid "Select cover"
 msgstr "Select cover"
 
-msgid "Select music folder"
-msgstr "Select music folder"
 
 msgid "Shuffle enabled"
 msgstr "Shuffle enabled"
@@ -456,6 +454,30 @@ msgstr "Duration"
 msgid "Format"
 msgstr "Format"
 
+msgid "Mute"
+msgstr "Mute"
+
+msgid "Unmute"
+msgstr "Unmute"
+
+msgid "Select track"
+msgstr "Select track"
+
+msgid "Select a WebP, JPEG or PNG image"
+msgstr "Select a WebP, JPEG or PNG image"
+
+msgid "Paste cover"
+msgstr "Paste cover"
+
+msgid "Clipboard is unavailable."
+msgstr "Clipboard is unavailable."
+
+msgid "No image found in clipboard."
+msgstr "No image found in clipboard."
+
+msgid "Could not read image from clipboard."
+msgstr "Could not read image from clipboard."
+
 msgid "Add lyrics"
 msgstr "Add lyrics"
 
@@ -515,3 +537,96 @@ msgstr "Lyrics saved for {title}"
 
 msgid "Could not save lyrics: {error}"
 msgstr "Could not save lyrics: {error}"
+
+msgid "Only filled fields will be changed for all selected tracks"
+msgstr "Only filled fields will be changed for all selected tracks"
+
+msgid "Year must be between 1900 and 2999"
+msgstr "Year must be between 1900 and 2999"
+
+msgid "Enter at least one metadata field"
+msgstr "Enter at least one metadata field"
+
+msgid "Track number must be between 1 and 999"
+msgstr "Track number must be between 1 and 999"
+
+msgid "Various artists"
+msgstr "Various artists"
+
+msgid "Music folders"
+msgstr "Music folders"
+
+msgid "Fedplay scans these folders when it starts"
+msgstr "Fedplay scans these folders when it starts"
+
+msgid "Add music folder"
+msgstr "Add music folder"
+
+msgid "Select music folder"
+msgstr "Select music folder"
+
+msgid "Current music folder"
+msgstr "Current music folder"
+
+msgid "No music folder selected"
+msgstr "No music folder selected"
+
+msgid "Open artist page"
+msgstr "Open artist page"
+
+msgid "Show current playlist"
+msgstr "Show current playlist"
+
+msgid "Current playlist"
+msgstr "Current playlist"
+
+msgid "Now playing"
+msgstr "Now playing"
+
+msgid "The current playlist is empty"
+msgstr "The current playlist is empty"
+
+msgid "Open album page"
+msgstr "Open album page"
+
+msgid "Online search"
+msgstr "Online search"
+
+msgid "Allow online searches"
+msgstr "Allow online searches"
+
+msgid "Track title, artist and album may be sent to lyric and cover services"
+msgstr "Track title, artist and album may be sent to lyric and cover services"
+
+msgid "Online searches are disabled in Preferences"
+msgstr "Online searches are disabled in Preferences"
+
+msgid "No online results found"
+msgstr "No online results found"
+
+msgid "The search service is busy. Try again shortly"
+msgstr "The search service is busy. Try again shortly"
+
+msgid "Could not reach the search service"
+msgstr "Could not reach the search service"
+
+msgid "The search service returned an invalid response"
+msgstr "The search service returned an invalid response"
+
+msgid "Save selected lyrics"
+msgstr "Save selected lyrics"
+
+msgid "Choose a match. Saving writes an LRC file next to the track and replaces an existing LRC file."
+msgstr "Choose a match. Saving writes an LRC file next to the track and replaces an existing LRC file."
+
+msgid "Searching LRCLIB…"
+msgstr "Searching LRCLIB…"
+
+msgid "Synchronized"
+msgstr "Synchronized"
+
+msgid "Plain lyrics"
+msgstr "Plain lyrics"
+
+msgid "Search Google Images, then use Change cover to apply the image"
+msgstr "Search Google Images, then use Change cover to apply the image"

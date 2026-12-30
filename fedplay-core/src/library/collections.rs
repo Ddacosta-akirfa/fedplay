@@ -130,19 +130,44 @@ impl LibraryManager {
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.starts_with('#'))
         {
-            let candidate = std::path::Path::new(line);
-            let candidate = if candidate.is_absolute() {
-                candidate.to_path_buf()
-            } else {
-                path.parent()
-                    .unwrap_or(std::path::Path::new("."))
-                    .join(candidate)
+            let Some(entry) = decode_m3u_entry(line) else {
+                skipped += 1;
+                continue;
             };
-            let resolved = candidate.canonicalize().unwrap_or(candidate);
-            if let Some(track) = tracks
-                .iter()
-                .find(|t| t.path.canonicalize().unwrap_or_else(|_| t.path.clone()) == resolved)
-            {
+            let candidate = std::path::PathBuf::from(entry);
+            let mut possible_paths = Vec::new();
+            if candidate.is_absolute() {
+                possible_paths.push(candidate.clone());
+            } else {
+                possible_paths.push(
+                    path.parent()
+                        .unwrap_or(std::path::Path::new("."))
+                        .join(&candidate),
+                );
+                if let Some(home) = std::env::var_os("HOME") {
+                    possible_paths.push(std::path::PathBuf::from(home).join(&candidate));
+                }
+            }
+            let exact = possible_paths.iter().find_map(|possible| {
+                let resolved = possible.canonicalize().unwrap_or_else(|_| possible.clone());
+                tracks.iter().find(|track| {
+                    track
+                        .path
+                        .canonicalize()
+                        .unwrap_or_else(|_| track.path.clone())
+                        == resolved
+                })
+            });
+            let suffix_matches = if exact.is_none() && !candidate.is_absolute() {
+                let matches = tracks
+                    .iter()
+                    .filter(|track| track.path.ends_with(&candidate))
+                    .collect::<Vec<_>>();
+                (matches.len() == 1).then_some(matches[0])
+            } else {
+                None
+            };
+            if let Some(track) = exact.or(suffix_matches) {
                 self.add_playlist_track(id, track.id)
                     .map_err(|e| e.to_string())?;
             } else {
@@ -249,4 +274,41 @@ impl LibraryManager {
             [track as i64])?;
         Ok(())
     }
+}
+
+fn decode_m3u_entry(line: &str) -> Option<String> {
+    let line = line.trim().trim_start_matches('\u{feff}');
+    if line.starts_with("http://") || line.starts_with("https://") {
+        return None;
+    }
+    let path = if let Some(path) = line.strip_prefix("file://localhost") {
+        path
+    } else if let Some(path) = line.strip_prefix("file:///") {
+        return percent_decode_path(&format!("/{path}"));
+    } else if line.starts_with("file://") {
+        return None;
+    } else {
+        line
+    };
+    percent_decode_path(path)
+}
+
+fn percent_decode_path(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                decoded.push(((high << 4) | low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(decoded).ok()
 }

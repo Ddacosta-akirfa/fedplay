@@ -15,6 +15,7 @@ struct LyricLine {
 #[derive(Clone)]
 pub struct LyricsView {
     pub widget: gtk4::Box,
+    background: gtk4::Picture,
     back_button: gtk4::Button,
     search_button: gtk4::Button,
     title: gtk4::Label,
@@ -47,12 +48,8 @@ impl LyricsView {
         crate::i18n::action_label(&back, "Back to All Music");
         let title = gtk4::Label::new(Some(&crate::i18n::tr("Synchronized Lyrics")));
         title.add_css_class("track-title");
-        let search = gtk4::Button::from_icon_name("system-search-symbolic");
-        search.add_css_class("flat");
-        crate::i18n::action_label(&search, "Search lyrics online");
         header.set_start_widget(Some(&back));
         header.set_center_widget(Some(&title));
-        header.set_end_widget(Some(&search));
         widget.append(&header);
 
         let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 24);
@@ -62,8 +59,23 @@ impl LyricsView {
         body.set_margin_bottom(20);
         body.set_vexpand(true);
 
+        let background = gtk4::Picture::new();
+        background.set_content_fit(gtk4::ContentFit::Cover);
+        background.set_can_shrink(true);
+        background.set_hexpand(true);
+        background.set_vexpand(true);
+        background.add_css_class("lyrics-background");
+        let scrim = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        scrim.set_can_target(false);
+        scrim.add_css_class("lyrics-scrim");
+        let panel = gtk4::Overlay::new();
+        panel.set_child(Some(&background));
+        panel.add_overlay(&scrim);
+        panel.add_overlay(&body);
+
         let details = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         details.set_size_request(290, -1);
+        details.set_hexpand(false);
         details.set_valign(gtk4::Align::Center);
         let cover = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
         cover.set_pixel_size(230);
@@ -73,6 +85,8 @@ impl LyricsView {
         title.add_css_class("hero-title");
         title.set_halign(gtk4::Align::Start);
         title.set_wrap(true);
+        title.set_width_chars(24);
+        title.set_max_width_chars(24);
         let artist = gtk4::Label::new(None);
         artist.add_css_class("track-artist");
         artist.set_halign(gtk4::Align::Start);
@@ -85,9 +99,17 @@ impl LyricsView {
         let paste = gtk4::Button::with_label(&crate::i18n::tr("Paste lyrics"));
         paste.add_css_class("pill");
         paste.set_halign(gtk4::Align::Start);
-        let lyric_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        lyric_actions.append(&open);
-        lyric_actions.append(&paste);
+        let search = gtk4::Button::with_label(&crate::i18n::tr("Search lyrics online"));
+        search.add_css_class("pill");
+        search.set_halign(gtk4::Align::Start);
+        let lyric_actions = gtk4::Grid::new();
+        lyric_actions.set_column_spacing(8);
+        lyric_actions.set_row_spacing(8);
+        lyric_actions.set_halign(gtk4::Align::Start);
+        paste.set_hexpand(false);
+        lyric_actions.attach(&open, 0, 0, 1, 1);
+        lyric_actions.attach(&search, 1, 0, 1, 1);
+        lyric_actions.attach(&paste, 0, 1, 1, 1);
         details.append(&cover);
         details.append(&title);
         details.append(&artist);
@@ -96,6 +118,7 @@ impl LyricsView {
 
         let right = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         right.set_hexpand(true);
+        right.set_vexpand(true);
         right.add_css_class("lyrics-panel");
         let auto_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         auto_row.add_css_class("lyrics-auto-scroll");
@@ -131,10 +154,11 @@ impl LyricsView {
 
         body.append(&details);
         body.append(&right);
-        widget.append(&body);
+        widget.append(&panel);
 
         let view = Self {
             widget,
+            background,
             back_button: back,
             search_button: search,
             title,
@@ -206,10 +230,30 @@ impl LyricsView {
         self.album.set_text(&details);
         self.cover.set_icon_name(Some("audio-x-generic-symbolic"));
         crate::artwork::request(&self.cover, &track.path, 230, true);
-        self.render_lyrics(None);
-
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
+        let generation_cell = Rc::clone(&self.generation);
+        let background = self.background.clone();
+        let path = track.path.clone();
+        crate::background::run(
+            move || blurred_cover_bytes(&path),
+            move |bytes| {
+                if generation_cell.get() != generation {
+                    return;
+                }
+                if let Some(bytes) = bytes {
+                    if let Ok(texture) =
+                        gtk4::gdk::Texture::from_bytes(&gtk4::glib::Bytes::from_owned(bytes))
+                    {
+                        background.set_paintable(Some(&texture));
+                    }
+                } else {
+                    background.set_paintable(None::<&gtk4::gdk::Paintable>);
+                }
+            },
+        );
+        self.render_lyrics(None);
+
         let path = lyrics_path(track);
         let view = self.clone();
         crate::background::run(
@@ -235,12 +279,20 @@ impl LyricsView {
         if active == self.current_line.get() {
             return;
         }
-        if let Some(previous) = self.current_line.replace(active) {
-            if let Some((row, _)) = self.rows.borrow().get(previous) {
-                row.remove_css_class("current-lyric-line");
-            }
+        for (row, _) in self.rows.borrow().iter() {
+            row.remove_css_class("near-lyric-line");
+            row.remove_css_class("current-lyric-line");
         }
+        self.current_line.set(active);
         if let Some(index) = active {
+            if index > 0 {
+                if let Some((row, _)) = self.rows.borrow().get(index - 1) {
+                    row.add_css_class("near-lyric-line");
+                }
+            }
+            if let Some((row, _)) = self.rows.borrow().get(index + 1) {
+                row.add_css_class("near-lyric-line");
+            }
             if let Some((row, _)) = self.rows.borrow().get(index) {
                 row.add_css_class("current-lyric-line");
                 if self.auto_scroll.is_active() {
@@ -285,6 +337,17 @@ impl LyricsView {
     }
 }
 
+fn blurred_cover_bytes(path: &std::path::Path) -> Option<Vec<u8>> {
+    let bytes = fedplay_core::cached_cover(path).ok().flatten()?;
+    let loader = gtk4::gdk_pixbuf::PixbufLoader::new();
+    loader.write(&bytes).ok()?;
+    loader.close().ok()?;
+    let pixbuf = loader.pixbuf()?;
+    let low_res = pixbuf.scale_simple(64, 40, gtk4::gdk_pixbuf::InterpType::Bilinear)?;
+    let blurred = low_res.scale_simple(1280, 800, gtk4::gdk_pixbuf::InterpType::Bilinear)?;
+    blurred.save_to_bufferv("png", &[]).ok()
+}
+
 pub fn store_lyrics(track: &Track, content: &str) -> Result<(), String> {
     let path = lyrics_path_for_save(track);
     std::fs::write(path, content).map_err(|error| error.to_string())
@@ -325,24 +388,45 @@ fn parse_lrc(content: &str) -> Vec<LyricLine> {
                 break;
             }
         }
-        let text = remaining.trim();
+        let text = strip_inline_timestamps(remaining).trim().to_string();
         if timestamps.is_empty() {
             if !text.is_empty() && !raw.trim_start().starts_with('[') {
-                result.push(LyricLine {
-                    at_ms: None,
-                    text: text.to_string(),
-                });
+                result.push(LyricLine { at_ms: None, text });
             }
         } else {
             for at_ms in timestamps {
                 result.push(LyricLine {
                     at_ms: Some(at_ms),
-                    text: text.to_string(),
+                    text: text.clone(),
                 });
             }
         }
     }
     result
+}
+
+fn strip_inline_timestamps(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut remaining = input;
+    while let Some(start) = remaining.find('<') {
+        output.push_str(&remaining[..start]);
+        let after_open = &remaining[start + 1..];
+        let Some(end) = after_open.find('>') else {
+            output.push_str(&remaining[start..]);
+            return output;
+        };
+        let marker = &after_open[..end];
+        if parse_timestamp(marker).is_some() {
+            remaining = &after_open[end + 1..];
+        } else {
+            output.push('<');
+            output.push_str(marker);
+            output.push('>');
+            remaining = &after_open[end + 1..];
+        }
+    }
+    output.push_str(remaining);
+    output
 }
 
 fn parse_timestamp(value: &str) -> Option<u64> {

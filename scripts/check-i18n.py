@@ -42,7 +42,11 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["msgfmt", "--check", "-o", output, ROOT / "po" / (language + ".po")], check=True)
         with output.open("rb") as file:
             catalog = gettext.GNUTranslations(file)
-        missing = sorted(message for message in messages if message not in catalog._catalog)
+        catalog_messages = {
+            key if isinstance(key, str) else key[0]
+            for key in catalog._catalog
+        }
+        missing = sorted(message for message in messages if message not in catalog_messages)
         if missing:
             raise SystemExit(f"{language}: mensagens em falta: {missing}")
         for key, value in catalog._catalog.items():

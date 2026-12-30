@@ -279,6 +279,16 @@ impl LibraryManager {
                 .collect::<Result<_, _>>()?
         };
 
+        if directories.is_empty() {
+            if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+                let candidates = [home.join("Music"), home.join("Músicas")];
+                if let Some(default_directory) = candidates.iter().find(|path| path.is_dir()) {
+                    self.import_directory(default_directory)?;
+                    return Ok(());
+                }
+            }
+        }
+
         for (id, raw_path) in directories {
             let path = Path::new(&raw_path);
             match std::fs::metadata(path) {
@@ -299,6 +309,38 @@ impl LibraryManager {
             }
         }
         Ok(())
+    }
+
+    /// Obtém a pasta de origem mais recente, reduzida ao primeiro nível da home.
+    pub fn current_music_folder(&self) -> Result<Option<std::path::PathBuf>, LibraryError> {
+        let connection = self.database.connection();
+        let path = connection
+            .query_row(
+                "SELECT path FROM watched_directories
+                 ORDER BY last_scan DESC, id DESC LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(path) = path else {
+            return Ok(None);
+        };
+        let path = std::path::PathBuf::from(path);
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+            return Ok(Some(path));
+        };
+        let Ok(relative) = path.strip_prefix(&home) else {
+            return Ok(Some(path));
+        };
+        let mut components = relative.components();
+        let Some(first) = components.next() else {
+            return Ok(Some(path));
+        };
+        if components.next().is_some() {
+            Ok(Some(home.join(first.as_os_str())))
+        } else {
+            Ok(Some(path))
+        }
     }
 
     /// Obtém apenas as faixas pedidas, preservando a ordem dos IDs.

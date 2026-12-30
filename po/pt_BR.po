@@ -271,8 +271,6 @@ msgstr "Selecionar ficheiro de áudio"
 msgid "Select cover"
 msgstr "Selecionar capa"
 
-msgid "Select music folder"
-msgstr "Selecionar pasta de música"
 
 msgid "Shuffle enabled"
 msgstr "Reprodução aleatória ativada"
@@ -456,6 +454,30 @@ msgstr "Duração"
 msgid "Format"
 msgstr "Formato"
 
+msgid "Mute"
+msgstr "Silenciar"
+
+msgid "Unmute"
+msgstr "Ativar som"
+
+msgid "Select track"
+msgstr "Selecionar música"
+
+msgid "Select a WebP, JPEG or PNG image"
+msgstr "Selecione uma imagem WebP, JPEG ou PNG"
+
+msgid "Paste cover"
+msgstr "Colar capa"
+
+msgid "Clipboard is unavailable."
+msgstr "A área de transferência não está disponível."
+
+msgid "No image found in clipboard."
+msgstr "Nenhuma imagem encontrada na área de transferência."
+
+msgid "Could not read image from clipboard."
+msgstr "Não foi possível ler a imagem da área de transferência."
+
 msgid "Add lyrics"
 msgstr "Adicionar letra"
 
@@ -515,3 +537,96 @@ msgstr "Letra guardada para {title}"
 
 msgid "Could not save lyrics: {error}"
 msgstr "Não foi possível guardar a letra: {error}"
+
+msgid "Only filled fields will be changed for all selected tracks"
+msgstr "Somente os campos preenchidos serão alterados nas músicas selecionadas"
+
+msgid "Year must be between 1900 and 2999"
+msgstr "O ano deve estar entre 1900 e 2999"
+
+msgid "Enter at least one metadata field"
+msgstr "Preencha pelo menos um campo de metadados"
+
+msgid "Track number must be between 1 and 999"
+msgstr "O número da faixa deve estar entre 1 e 999"
+
+msgid "Various artists"
+msgstr "Vários artistas"
+
+msgid "Music folders"
+msgstr "Pastas de música"
+
+msgid "Fedplay scans these folders when it starts"
+msgstr "O Fedplay analisa estas pastas ao iniciar"
+
+msgid "Add music folder"
+msgstr "Adicionar pasta de música"
+
+msgid "Select music folder"
+msgstr "Selecionar pasta de música"
+
+msgid "Current music folder"
+msgstr "Pasta de música actual"
+
+msgid "No music folder selected"
+msgstr "Nenhuma pasta de música seleccionada"
+
+msgid "Open artist page"
+msgstr "Abrir página do artista"
+
+msgid "Show current playlist"
+msgstr "Mostrar lista de reprodução actual"
+
+msgid "Current playlist"
+msgstr "Lista de reprodução actual"
+
+msgid "Now playing"
+msgstr "A reproduzir"
+
+msgid "The current playlist is empty"
+msgstr "A lista de reprodução actual está vazia"
+
+msgid "Open album page"
+msgstr "Abrir página do álbum"
+
+msgid "Online search"
+msgstr "Pesquisa online"
+
+msgid "Allow online searches"
+msgstr "Permitir pesquisas online"
+
+msgid "Track title, artist and album may be sent to lyric and cover services"
+msgstr "O título, artista e álbum podem ser enviados aos serviços de letras e capas"
+
+msgid "Online searches are disabled in Preferences"
+msgstr "As pesquisas online estão desativadas nas Preferências"
+
+msgid "No online results found"
+msgstr "Nenhum resultado encontrado"
+
+msgid "The search service is busy. Try again shortly"
+msgstr "O serviço de pesquisa está ocupado. Tente novamente em instantes"
+
+msgid "Could not reach the search service"
+msgstr "Não foi possível contactar o serviço de pesquisa"
+
+msgid "The search service returned an invalid response"
+msgstr "O serviço de pesquisa devolveu uma resposta inválida"
+
+msgid "Save selected lyrics"
+msgstr "Guardar letra selecionada"
+
+msgid "Choose a match. Saving writes an LRC file next to the track and replaces an existing LRC file."
+msgstr "Escolha um resultado. Ao guardar, será criado um ficheiro LRC junto à música, substituindo um LRC existente."
+
+msgid "Searching LRCLIB…"
+msgstr "A pesquisar no LRCLIB…"
+
+msgid "Synchronized"
+msgstr "Sincronizada"
+
+msgid "Plain lyrics"
+msgstr "Letra sem sincronização"
+
+msgid "Search Google Images, then use Change cover to apply the image"
+msgstr "Pesquise no Google Imagens e use Alterar capa para aplicar a imagem"

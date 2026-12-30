@@ -27,6 +27,18 @@ impl TagEditorDialog {
             .modal(true)
             .build();
 
+        let escape = gtk4::EventControllerKey::new();
+        let close_window = window.clone();
+        escape.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk4::gdk::Key::Escape {
+                close_window.close();
+                gtk4::glib::Propagation::Stop
+            } else {
+                gtk4::glib::Propagation::Proceed
+            }
+        });
+        window.add_controller(escape);
+
         crate::theme::attach(&window);
 
         // Carregar os metadados existentes.
@@ -86,6 +98,8 @@ impl TagEditorDialog {
         change_cover_button.add_css_class("pill");
         change_cover_button
             .set_tooltip_text(Some(&crate::i18n::tr("Select a WebP, JPEG or PNG image")));
+        let paste_cover_button = gtk4::Button::with_label(&crate::i18n::tr("Paste cover"));
+        paste_cover_button.add_css_class("pill");
         let pending_cover: Rc<RefCell<Option<Vec<u8>>>> = Rc::default();
         crate::artwork::request(&cover_image, &track.path, 150, true);
         let error_label = gtk4::Label::new(None);
@@ -160,8 +174,66 @@ impl TagEditorDialog {
             );
         });
 
+        let pending = Rc::clone(&pending_cover);
+        let preview = cover_image.clone();
+        let error = error_label.clone();
+        paste_cover_button.connect_clicked(move |_| {
+            let Some(display) = gtk4::gdk::Display::default() else {
+                error.set_text(&crate::i18n::tr("Clipboard is unavailable."));
+                return;
+            };
+            let pending = Rc::clone(&pending);
+            let preview = preview.clone();
+            let error = error.clone();
+            display.clipboard().read_texture_async(
+                None::<&gtk4::gio::Cancellable>,
+                move |result| {
+                    let texture = match result {
+                        Ok(Some(texture)) => texture,
+                        Ok(None) => {
+                            error.set_text(&crate::i18n::tr("No image found in clipboard."));
+                            return;
+                        }
+                        Err(_) => {
+                            error
+                                .set_text(&crate::i18n::tr("Could not read image from clipboard."));
+                            return;
+                        }
+                    };
+                    let bytes = texture.save_to_png_bytes().to_vec();
+                    if bytes.len() > 5 * 1024 * 1024 {
+                        error.set_text(&crate::i18n::tr("The image exceeds 5 MB."));
+                        return;
+                    }
+                    let Some(pixbuf) = decode_image(&bytes) else {
+                        error.set_text(&crate::i18n::tr("Invalid image."));
+                        return;
+                    };
+                    let Some(scaled) =
+                        pixbuf.scale_simple(500, 500, gtk4::gdk_pixbuf::InterpType::Bilinear)
+                    else {
+                        return;
+                    };
+                    let Ok(output) = scaled.save_to_bufferv("png", &[]) else {
+                        error.set_text(&crate::i18n::tr("Could not read image from clipboard."));
+                        return;
+                    };
+                    if output.len() > 5 * 1024 * 1024 {
+                        error.set_text(&crate::i18n::tr("The resized cover exceeds 5 MB."));
+                        return;
+                    }
+                    preview.set_from_pixbuf(Some(&scaled));
+                    *pending.borrow_mut() = Some(output);
+                    error.set_text("");
+                },
+            );
+        });
+
         cover_box.append(&cover_image);
-        cover_box.append(&change_cover_button);
+        let cover_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        cover_actions.append(&change_cover_button);
+        cover_actions.append(&paste_cover_button);
+        cover_box.append(&cover_actions);
         cover_box.append(&error_label);
 
         main_box.append(&cover_box);
@@ -227,14 +299,17 @@ impl TagEditorDialog {
         number_row.add_suffix(&track_number_spin);
         preferences_group.add(&number_row);
 
-        let year_adjustment = gtk4::Adjustment::new(0.0, 0.0, 9999.0, 1.0, 10.0, 0.0);
-        let year_spin = gtk4::SpinButton::new(Some(&year_adjustment), 1.0, 0);
-        year_spin.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr("Year"))]);
-        year_spin.set_numeric(true);
-        year_spin.set_value(current_meta.year.unwrap_or(0) as f64);
+        let year_entry = gtk4::Entry::new();
+        year_entry.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr("Year"))]);
+        year_entry.set_input_purpose(gtk4::InputPurpose::Digits);
+        year_entry.set_max_length(4);
+        year_entry.set_width_chars(8);
+        if let Some(year) = current_meta.year {
+            year_entry.set_text(&year.to_string());
+        }
         let year_row = adw::ActionRow::new();
         year_row.set_title(&crate::i18n::tr("Year"));
-        year_row.add_suffix(&year_spin);
+        year_row.add_suffix(&year_entry);
         preferences_group.add(&year_row);
         preferences_group.add(&genre_row);
         main_box.append(&preferences_group);
@@ -289,7 +364,20 @@ impl TagEditorDialog {
 
         save_button.connect_clicked(move |save_button| {
             let track_number = track_number_spin.value_as_int();
-            let year = year_spin.value_as_int();
+            let year_text = year_entry.text().trim().to_string();
+            let year = if year_text.is_empty() {
+                None
+            } else if year_text.len() == 4
+                && year_text.bytes().all(|byte| byte.is_ascii_digit())
+                && year_text
+                    .parse::<u32>()
+                    .is_ok_and(|value| (1900..=2999).contains(&value))
+            {
+                year_text.parse::<u32>().ok()
+            } else {
+                error_label.set_text(&crate::i18n::tr("Year must be between 1900 and 2999"));
+                return;
+            };
 
             let new_metadata = TrackMetadata {
                 title: non_empty_text(title_row.text().as_str()),
@@ -299,7 +387,7 @@ impl TagEditorDialog {
 
                 track_number: (track_number > 0).then_some(track_number as u32),
 
-                year: (year > 0).then_some(year as u32),
+                year,
 
                 duration_ms: current_meta.duration_ms,
             };
@@ -338,6 +426,173 @@ impl TagEditorDialog {
             );
         });
 
+        Self { widget: window }
+    }
+
+    /// Abre um editor que aplica apenas os campos preenchidos a todas as faixas.
+    pub fn new_bulk(tracks: Vec<Track>, on_saved: Rc<dyn Fn(Vec<Track>) + 'static>) -> Self {
+        let window = adw::Window::builder()
+            .title(crate::i18n::tr("Edit Metadata"))
+            .default_width(500)
+            .default_height(480)
+            .modal(true)
+            .build();
+        crate::theme::attach(&window);
+        let content = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        content.set_margin_start(24);
+        content.set_margin_end(24);
+        content.set_margin_top(16);
+        content.set_margin_bottom(24);
+        let header = adw::HeaderBar::new();
+        let cancel = gtk4::Button::with_label(&crate::i18n::tr("Cancel"));
+        let close = window.clone();
+        cancel.connect_clicked(move |_| close.close());
+        header.pack_start(&cancel);
+        let title = adw::WindowTitle::new(&crate::i18n::tr("Edit Metadata"), "");
+        header.set_title_widget(Some(&title));
+        let save = gtk4::Button::with_label(&crate::i18n::tr("Save"));
+        save.add_css_class("suggested-action");
+        header.pack_end(&save);
+        let note = gtk4::Label::new(Some(&crate::i18n::tr(
+            "Only filled fields will be changed for all selected tracks",
+        )));
+        note.set_wrap(true);
+        note.set_halign(gtk4::Align::Start);
+        note.add_css_class("dim-label");
+        content.append(&note);
+        let group = adw::PreferencesGroup::new();
+        let make_row = |label: &str| {
+            let row = adw::EntryRow::new();
+            row.set_title(&crate::i18n::tr(label));
+            group.add(&row);
+            row
+        };
+        let title_row = make_row("Title");
+        let artist_row = make_row("Artist");
+        let album_row = make_row("Album");
+        let genre_row = make_row("Genre");
+        let track_number_row = make_row("Track number");
+        track_number_row.set_input_purpose(gtk4::InputPurpose::Digits);
+        let year_row = make_row("Year");
+        year_row.set_input_purpose(gtk4::InputPurpose::Digits);
+        content.append(&group);
+        let error = gtk4::Label::new(None);
+        error.add_css_class("error");
+        error.set_halign(gtk4::Align::Start);
+        content.append(&error);
+        let layout = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        layout.append(&header);
+        layout.append(&content);
+        window.set_content(Some(&layout));
+        let escape = gtk4::EventControllerKey::new();
+        let close = window.clone();
+        escape.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk4::gdk::Key::Escape {
+                close.close();
+                gtk4::glib::Propagation::Stop
+            } else {
+                gtk4::glib::Propagation::Proceed
+            }
+        });
+        window.add_controller(escape);
+        let close_after_save = window.clone();
+        save.connect_clicked(move |button| {
+            let year_text = year_row.text().trim().to_string();
+            let year = if year_text.is_empty() {
+                None
+            } else if year_text.len() == 4
+                && year_text.bytes().all(|byte| byte.is_ascii_digit())
+                && year_text
+                    .parse::<u32>()
+                    .is_ok_and(|value| (1900..=2999).contains(&value))
+            {
+                year_text.parse::<u32>().ok()
+            } else {
+                error.set_text(&crate::i18n::tr("Year must be between 1900 and 2999"));
+                return;
+            };
+            let track_number_text = track_number_row.text().trim().to_string();
+            let track_number = if track_number_text.is_empty() {
+                None
+            } else if track_number_text.bytes().all(|byte| byte.is_ascii_digit())
+                && track_number_text
+                    .parse::<u32>()
+                    .is_ok_and(|value| (1..=999).contains(&value))
+            {
+                track_number_text.parse::<u32>().ok()
+            } else {
+                error.set_text(&crate::i18n::tr("Track number must be between 1 and 999"));
+                return;
+            };
+            let changes = fedplay_core::TrackMetadata {
+                title: non_empty_text(title_row.text().as_str()),
+                artist: non_empty_text(artist_row.text().as_str()),
+                album: non_empty_text(album_row.text().as_str()),
+                genre: non_empty_text(genre_row.text().as_str()),
+                year,
+                track_number,
+                duration_ms: None,
+            };
+            if changes.title.is_none()
+                && changes.artist.is_none()
+                && changes.album.is_none()
+                && changes.genre.is_none()
+                && changes.track_number.is_none()
+                && changes.year.is_none()
+            {
+                error.set_text(&crate::i18n::tr("Enter at least one metadata field"));
+                return;
+            }
+            let mut updated = tracks.clone();
+            for track in &mut updated {
+                if let Some(value) = changes.title.as_ref() {
+                    track.metadata.title = Some(value.clone());
+                }
+                if let Some(value) = changes.artist.as_ref() {
+                    track.metadata.artist = Some(value.clone());
+                }
+                if let Some(value) = changes.album.as_ref() {
+                    track.metadata.album = Some(value.clone());
+                }
+                if let Some(value) = changes.genre.as_ref() {
+                    track.metadata.genre = Some(value.clone());
+                }
+                if let Some(value) = changes.track_number {
+                    track.metadata.track_number = Some(value);
+                }
+                if let Some(value) = changes.year {
+                    track.metadata.year = Some(value);
+                }
+            }
+            let to_write = updated.clone();
+            let saved = Rc::clone(&on_saved);
+            let close = close_after_save.clone();
+            let error_label = error.clone();
+            let save_button = button.clone();
+            button.set_sensitive(false);
+            crate::background::run(
+                move || {
+                    for track in &to_write {
+                        fedplay_core::write_metadata(&track.path, &track.metadata)
+                            .map_err(|error| format!("{}: {error}", track.path.display()))?;
+                    }
+                    Ok::<_, String>(())
+                },
+                move |result| match result {
+                    Ok(()) => {
+                        saved(updated);
+                        close.close();
+                    }
+                    Err(message) => {
+                        error_label.set_text(
+                            &crate::i18n::tr("Could not save: {message}")
+                                .replace("{message}", &message),
+                        );
+                        save_button.set_sensitive(true);
+                    }
+                },
+            );
+        });
         Self { widget: window }
     }
 }

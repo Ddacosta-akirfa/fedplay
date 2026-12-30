@@ -363,8 +363,12 @@ impl PlaylistsView {
         columns.append(&title);
         columns.append(&column(&crate::i18n::tr("ARTIST"), 12, false));
         columns.append(&column(&crate::i18n::tr("ALBUM"), 13, false));
-        columns.append(&gtk4::Label::new(Some(&crate::i18n::tr("TIME"))));
-        columns.append(&gtk4::Label::new(Some(&crate::i18n::tr("FORMAT"))));
+        let time_heading = gtk4::Label::new(Some(&crate::i18n::tr("TIME")));
+        time_heading.set_halign(gtk4::Align::Start);
+        columns.append(&time_heading);
+        let format_heading = gtk4::Label::new(Some(&crate::i18n::tr("FORMAT")));
+        format_heading.set_halign(gtk4::Align::Start);
+        columns.append(&format_heading);
         self.detail.append(&columns);
         let list = gtk4::ListBox::new();
         list.add_css_class("sound-list");
@@ -394,6 +398,7 @@ impl PlaylistsView {
                 let number = gtk4::Label::new(Some(&(index + 1).to_string()));
                 number.add_css_class("numeric-mono");
                 number.set_width_chars(3);
+                number.set_halign(gtk4::Align::Start);
                 line.append(&number);
                 let title = column(&track.display_title(), 16, true);
                 title.set_hexpand(true);
@@ -411,6 +416,7 @@ impl PlaylistsView {
                     .unwrap_or_else(|| "—".into());
                 let time = gtk4::Label::new(Some(&duration));
                 time.add_css_class("numeric-mono");
+                time.set_halign(gtk4::Align::Start);
                 line.append(&time);
                 let format = track
                     .path
@@ -420,6 +426,7 @@ impl PlaylistsView {
                     .to_uppercase();
                 let badge = gtk4::Label::new(Some(&format));
                 badge.add_css_class("format-badge");
+                badge.set_halign(gtk4::Align::Start);
                 line.append(&badge);
                 let tools = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
                 tools.add_css_class("playlist-tools");

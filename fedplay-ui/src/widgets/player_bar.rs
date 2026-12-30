@@ -11,8 +11,12 @@ pub struct PlayerBar {
     pub widget: gtk4::Box,
     title_label: gtk4::Label,
     artist_label: gtk4::Label,
+    artist_button: gtk4::Button,
+    album_label: gtk4::Label,
+    album_button: gtk4::Button,
     details_label: gtk4::Label,
     cover_image: gtk4::Image,
+    cover_button: gtk4::Button,
     play_button: gtk4::Button,
     prev_button: gtk4::Button,
     next_button: gtk4::Button,
@@ -21,6 +25,7 @@ pub struct PlayerBar {
     favorite_button: gtk4::Button,
     add_playlist_button: gtk4::Button,
     lyrics_button: gtk4::Button,
+    queue_button: gtk4::Button,
     track_changed: Rc<RefCell<Option<Rc<dyn Fn(Track)>>>>,
     progress_changed: Rc<RefCell<Option<Rc<dyn Fn(u64)>>>>,
     current_track: Rc<RefCell<Option<Track>>>,
@@ -31,6 +36,8 @@ pub struct PlayerBar {
     total_time: gtk4::Label,
     progress_scale: gtk4::Scale,
     volume_scale: gtk4::Scale,
+    mute_button: gtk4::Button,
+    last_volume: Rc<Cell<f64>>,
     updating_progress: Rc<Cell<bool>>,
     favorite_generation: Rc<Cell<u64>>,
     track_revision: Cell<u64>,
@@ -43,40 +50,75 @@ impl PlayerBar {
         bar.add_css_class("player-bar");
 
         // Coluna esquerda: capa + info
-        let info_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-        info_box.set_size_request(310, -1);
+        let info_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
+        info_box.set_size_request(350, -1);
         info_box.set_halign(gtk4::Align::Start);
 
         // Capa da música (agora guardamos a referência)
         let cover_image = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
-        cover_image.set_pixel_size(50);
+        cover_image.set_pixel_size(100);
+        cover_image.set_size_request(100, 100);
         cover_image.add_css_class("cover");
+        let cover_button = gtk4::Button::new();
+        cover_button.set_size_request(100, 100);
+        cover_button.add_css_class("flat");
+        cover_button.add_css_class("player-link");
+        cover_button.set_child(Some(&cover_image));
+        crate::i18n::action_label(&cover_button, "Show lyrics");
 
-        let text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        let text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
         text_box.set_valign(gtk4::Align::Center);
+        text_box.set_hexpand(true);
 
         let title_label = gtk4::Label::new(Some(&crate::i18n::tr("No track selected")));
         title_label.add_css_class("body-medium");
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title_label.set_halign(gtk4::Align::Start);
+        title_label.set_hexpand(true);
         title_label.set_max_width_chars(28);
 
         let artist_label = gtk4::Label::new(Some("Fedplay"));
         artist_label.add_css_class("dim-label");
         artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         artist_label.set_halign(gtk4::Align::Start);
+        artist_label.set_hexpand(true);
         artist_label.set_max_width_chars(28);
+        let artist_button = gtk4::Button::new();
+        artist_button.add_css_class("flat");
+        artist_button.add_css_class("player-link");
+        artist_button.add_css_class("player-info-link");
+        artist_button.set_halign(gtk4::Align::Start);
+        artist_button.set_hexpand(true);
+        artist_button.set_child(Some(&artist_label));
+        crate::i18n::action_label(&artist_button, "Open artist page");
 
         text_box.append(&title_label);
-        text_box.append(&artist_label);
+        text_box.append(&artist_button);
+        let album_label = gtk4::Label::new(Some(&crate::i18n::tr("Unknown album")));
+        album_label.add_css_class("dim-label");
+        album_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        album_label.set_halign(gtk4::Align::Start);
+        album_label.set_hexpand(true);
+        album_label.set_max_width_chars(36);
+        let album_button = gtk4::Button::new();
+        album_button.add_css_class("flat");
+        album_button.add_css_class("player-link");
+        album_button.add_css_class("player-info-link");
+        album_button.set_halign(gtk4::Align::Start);
+        album_button.set_hexpand(true);
+        album_button.set_child(Some(&album_label));
+        crate::i18n::action_label(&album_button, "Open album page");
         let details_label = gtk4::Label::new(None);
         details_label.add_css_class("dim-label");
         details_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         details_label.set_halign(gtk4::Align::Start);
+        details_label.set_hexpand(true);
         details_label.set_max_width_chars(36);
+        details_label.set_visible(false);
+        text_box.append(&album_button);
         text_box.append(&details_label);
 
-        info_box.append(&cover_image);
+        info_box.append(&cover_button);
         info_box.append(&text_box);
 
         // Coluna central: controles
@@ -92,6 +134,9 @@ impl PlayerBar {
         let lyrics_button = gtk4::Button::from_icon_name("format-text-plaintext-symbolic");
         lyrics_button.add_css_class("control-button");
         crate::i18n::action_label(&lyrics_button, "Show lyrics");
+        let queue_button = gtk4::Button::from_icon_name("view-list-symbolic");
+        queue_button.add_css_class("control-button");
+        crate::i18n::action_label(&queue_button, "Show current playlist");
 
         let prev_button = gtk4::Button::from_icon_name("media-skip-backward-symbolic");
         prev_button.add_css_class("control-button");
@@ -228,6 +273,7 @@ impl PlayerBar {
             );
         });
 
+        buttons_box.append(&queue_button);
         buttons_box.append(&lyrics_button);
         buttons_box.append(&shuffle_button);
         buttons_box.append(&prev_button);
@@ -287,7 +333,9 @@ impl PlayerBar {
         actions_box.set_halign(gtk4::Align::End);
         actions_box.set_size_request(190, -1);
 
-        let volume_icon = gtk4::Image::from_icon_name("audio-volume-high-symbolic");
+        let mute_button = gtk4::Button::from_icon_name("audio-volume-high-symbolic");
+        mute_button.add_css_class("flat");
+        crate::i18n::action_label(&mute_button, "Mute");
         let volume_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 1.0, 0.05);
         volume_scale.update_property(&[gtk4::accessible::Property::Label(&crate::i18n::tr(
             "Volume",
@@ -295,18 +343,43 @@ impl PlayerBar {
         volume_scale.set_size_request(95, -1);
         volume_scale.set_draw_value(false);
         volume_scale.set_value(1.0);
+        let last_volume = Rc::new(Cell::new(1.0));
         let volume_player = Rc::clone(&player);
+        let mute_for_scale = mute_button.clone();
+        let last_for_scale = Rc::clone(&last_volume);
         volume_scale.connect_value_changed(move |scale| {
             if let Err(error) = volume_player.borrow().set_volume(scale.value()) {
                 eprintln!("Erro ao alterar volume: {error}");
             }
+            if scale.value() > 0.0 {
+                last_for_scale.set(scale.value());
+                mute_for_scale.set_icon_name("audio-volume-high-symbolic");
+                crate::i18n::action_label(&mute_for_scale, "Mute");
+            } else {
+                mute_for_scale.set_icon_name("audio-volume-muted-symbolic");
+                crate::i18n::action_label(&mute_for_scale, "Unmute");
+            }
         });
-        actions_box.append(&volume_icon);
+        actions_box.append(&mute_button);
         actions_box.append(&volume_scale);
+        let scale_for_mute = volume_scale.clone();
+        let last_for_mute = Rc::clone(&last_volume);
+        mute_button.connect_clicked(move |button| {
+            if scale_for_mute.value() > 0.0 {
+                last_for_mute.set(scale_for_mute.value());
+                scale_for_mute.set_value(0.0);
+                button.set_icon_name("audio-volume-muted-symbolic");
+                crate::i18n::action_label(button, "Unmute");
+            } else {
+                scale_for_mute.set_value(last_for_mute.get().max(0.05));
+                button.set_icon_name("audio-volume-high-symbolic");
+                crate::i18n::action_label(button, "Mute");
+            }
+        });
         let edit = gtk4::Button::from_icon_name("document-edit-symbolic");
         edit.add_css_class("flat");
         crate::i18n::action_label(&edit, "Edit Metadata");
-        edit.set_action_name(Some("win.edit-tags"));
+        edit.set_action_name(Some("win.edit-current-tags"));
         actions_box.append(&edit);
 
         let layout = gtk4::CenterBox::new();
@@ -320,8 +393,12 @@ impl PlayerBar {
             widget: bar,
             title_label,
             artist_label,
+            artist_button,
+            album_label,
+            album_button,
             details_label,
             cover_image,
+            cover_button,
             play_button,
             prev_button,
             next_button,
@@ -330,6 +407,7 @@ impl PlayerBar {
             favorite_button,
             add_playlist_button,
             lyrics_button,
+            queue_button,
             track_changed: Rc::default(),
             progress_changed: Rc::default(),
             current_track,
@@ -340,6 +418,8 @@ impl PlayerBar {
             total_time,
             progress_scale: scale,
             volume_scale,
+            mute_button,
+            last_volume,
             updating_progress,
             favorite_generation,
             track_revision: Cell::new(0),
@@ -378,7 +458,37 @@ impl PlayerBar {
     }
 
     pub fn connect_show_lyrics(&self, callback: impl Fn() + 'static) {
-        self.lyrics_button.connect_clicked(move |_| callback());
+        let callback = Rc::new(callback);
+        let lyrics_callback = Rc::clone(&callback);
+        self.lyrics_button
+            .connect_clicked(move |_| lyrics_callback());
+        self.cover_button.connect_clicked(move |_| callback());
+    }
+
+    pub fn show_lyrics(&self) {
+        self.lyrics_button.emit_clicked();
+    }
+
+    pub fn connect_show_queue(&self, callback: impl Fn() + 'static) {
+        self.queue_button.connect_clicked(move |_| callback());
+    }
+
+    pub fn connect_artist_activated(&self, callback: impl Fn(Track) + 'static) {
+        let current = Rc::clone(&self.current_track);
+        self.artist_button.connect_clicked(move |_| {
+            if let Some(track) = current.borrow().clone() {
+                callback(track);
+            }
+        });
+    }
+
+    pub fn connect_album_activated(&self, callback: impl Fn(Track) + 'static) {
+        let current = Rc::clone(&self.current_track);
+        self.album_button.connect_clicked(move |_| {
+            if let Some(track) = current.borrow().clone() {
+                callback(track);
+            }
+        });
     }
 
     pub fn connect_track_changed(&self, callback: impl Fn(Track) + 'static) {
@@ -396,10 +506,11 @@ impl PlayerBar {
         self.title_label.set_text(&track.display_title());
         self.artist_label
             .set_text(&crate::i18n::artist_name(&track.display_artist()));
+        self.album_label.set_text(&crate::i18n::album_name(
+            track.metadata.album.as_deref().unwrap_or(""),
+        ));
+        self.album_button.set_visible(track.id != 0);
         let mut details = Vec::new();
-        if let Some(album) = &track.metadata.album {
-            details.push(album.clone());
-        }
         if let Some(number) = track.metadata.track_number {
             details.push(crate::i18n::tr("Track {n}").replace("{n}", &number.to_string()));
         }
@@ -464,7 +575,7 @@ impl PlayerBar {
     fn update_cover_art(&self, track: &Track) {
         self.cover_image
             .set_icon_name(Some("audio-x-generic-symbolic"));
-        crate::artwork::request(&self.cover_image, &track.path, 50, true);
+        crate::artwork::request(&self.cover_image, &track.path, 100, true);
     }
 
     /// Retorna a faixa atualmente carregada
@@ -537,6 +648,13 @@ impl PlayerBar {
 
     pub fn set_volume(&self, volume: f64) {
         self.volume_scale.set_value(volume.clamp(0.0, 1.0));
+        if volume > 0.0 {
+            self.last_volume.set(volume.clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn toggle_mute(&self) {
+        self.mute_button.emit_clicked();
     }
 
     pub fn connect_seeked(&self, callback: impl Fn(u64) + 'static) {

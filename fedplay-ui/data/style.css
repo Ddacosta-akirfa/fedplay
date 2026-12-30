@@ -98,27 +98,54 @@
 .cover { border-radius: 7px; }
 .round-cover { border-radius: 999px; }
 .player-bar { padding: 8px 16px; }
+.player-bar button.player-link,
+.player-bar button.player-link:hover,
+.player-bar button.player-link:active {
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+  border-color: transparent;
+}
+.player-bar button.player-info-link {
+  padding: 0;
+  min-height: 0;
+}
 .lyrics-header {
   min-height: 40px;
-  border-bottom: 1px solid #303030;
+  border-bottom: 1px solid @borders;
+}
+.lyrics-background { opacity: 1; }
+.lyrics-view { color: #ffffff; }
+.lyrics-view .hero-title,
+.lyrics-view .track-artist,
+.lyrics-view .dim-label { color: rgba(255, 255, 255, 0.84); }
+.lyrics-scrim {
+  background-image: linear-gradient(135deg, rgba(8, 10, 16, 0.54), rgba(8, 10, 14, 0.76));
 }
 .lyrics-cover { border-radius: 12px; }
 .lyrics-panel {
-  background-color: #1f2020;
-  border: 1px solid #303030;
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid @borders;
   border-radius: 12px;
 }
-.lyrics-lines { background-color: transparent; }
+.lyrics-lines, .lyrics-auto-scroll { background-color: transparent; }
 .lyric-line {
-  color: #a4a7ad;
+  color: rgba(255, 255, 255, 0.64);
   border-radius: 8px;
 }
+.near-lyric-line { color: rgba(255, 255, 255, 0.82); }
 .current-lyric-line {
-  background-color: #303030;
-  color: #e4e2e1;
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
   border-left: 3px solid #4691f2;
   font-weight: 700;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.38);
 }
+.sound-dark .lyrics-header { border-bottom-color: #303030; }
+.sound-dark .lyrics-scrim {
+  background-image: linear-gradient(135deg, rgba(4, 5, 8, 0.62), rgba(4, 5, 8, 0.82));
+}
+.sound-dark .lyrics-panel { background-color: rgba(15, 16, 18, 0.12); border-color: rgba(255, 255, 255, 0.14); }
 .play-button { border-radius: 999px; min-width: 44px; min-height: 44px; }
 .content-heading { padding: 12px 20px; }
 .content-heading .title { font-size: 24px; font-weight: 700; }

@@ -8,6 +8,7 @@ mod background;
 mod file_chooser;
 mod i18n;
 mod notifications;
+mod online_search;
 mod theme;
 mod views;
 mod widgets;

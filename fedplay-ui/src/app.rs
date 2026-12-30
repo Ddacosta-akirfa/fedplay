@@ -25,6 +25,7 @@ pub struct FedplayApp {
     library: Arc<Mutex<LibraryManager>>,
     playback_queue: Rc<RefCell<PlaybackQueue>>,
     notifications_enabled: Rc<Cell<bool>>,
+    online_search_enabled: Rc<Cell<bool>>,
 }
 
 impl FedplayApp {
@@ -45,6 +46,7 @@ impl FedplayApp {
             library: Arc::new(Mutex::new(library)),
             playback_queue: Rc::new(RefCell::new(PlaybackQueue::new())),
             notifications_enabled: Rc::new(Cell::new(crate::notifications::enabled())),
+            online_search_enabled: Rc::new(Cell::new(read_online_search_enabled())),
         })
     }
 
@@ -66,8 +68,18 @@ impl FedplayApp {
         player_bar.connect_add_to_playlist(move |track| {
             show_add_to_playlist_dialog(&add_parent, &add_toast, track);
         });
-
-        self.setup_shortcuts(&window, &player_bar);
+        let queue_parent = window.clone();
+        let queue = Rc::clone(&self.playback_queue);
+        let queue_player = Rc::clone(&self.player);
+        let queue_bar = Rc::clone(&player_bar);
+        player_bar.connect_show_queue(move || {
+            show_current_queue(
+                &queue_parent,
+                Rc::clone(&queue),
+                Rc::clone(&queue_player),
+                Rc::clone(&queue_bar),
+            );
+        });
 
         // Obter o receptor dos eventos do player.
         let event_rx = self.player.borrow_mut().take_events();
@@ -429,6 +441,7 @@ impl FedplayApp {
             .default_width(1440)
             .default_height(900)
             .build();
+        window.set_size_request(900, 620);
 
         window.add_css_class("fedplay-window");
         crate::theme::attach(&window);
@@ -440,7 +453,14 @@ impl FedplayApp {
     // Cabeçalho
     // --------------------------------------------------
 
-    fn setup_shortcuts(&self, window: &adw::ApplicationWindow, bar: &Rc<PlayerBar>) {
+    fn setup_shortcuts(
+        &self,
+        window: &adw::ApplicationWindow,
+        bar: &Rc<PlayerBar>,
+        library_view: Rc<LibraryView>,
+        collection_views: Vec<crate::views::collection_view::CollectionView>,
+        playlists_view: PlaylistsView,
+    ) {
         for (name, accelerator) in [
             ("next-track", "<Control>Right"),
             ("previous-track", "<Control>Left"),
@@ -486,6 +506,8 @@ impl FedplayApp {
             match key {
                 gtk4::gdk::Key::space => bar.toggle_playback(),
                 gtk4::gdk::Key::r => bar.cycle_repeat(),
+                gtk4::gdk::Key::m => bar.toggle_mute(),
+                gtk4::gdk::Key::a => bar.show_lyrics(),
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop
@@ -494,8 +516,22 @@ impl FedplayApp {
         let preferences = gtk4::gio::SimpleAction::new("preferences", None);
         let parent = window.clone();
         let notifications = Rc::clone(&self.notifications_enabled);
-        preferences
-            .connect_activate(move |_, _| show_preferences(&parent, Rc::clone(&notifications)));
+        let online_search = Rc::clone(&self.online_search_enabled);
+        let library = Arc::clone(&self.library);
+        let queue = Rc::clone(&self.playback_queue);
+        let collection_views = collection_views.clone();
+        preferences.connect_activate(move |_, _| {
+            show_preferences(
+                &parent,
+                Rc::clone(&notifications),
+                Rc::clone(&online_search),
+                Arc::clone(&library),
+                Rc::clone(&library_view),
+                Rc::clone(&queue),
+                collection_views.clone(),
+                playlists_view.clone(),
+            )
+        });
         window.add_action(&preferences);
         self.app
             .set_accels_for_action("win.preferences", &["<Control>comma"]);
@@ -577,16 +613,28 @@ impl FedplayApp {
         });
         let search_parent = window.clone();
         let search_toast = toast_overlay.clone();
+        let search_lyrics_view = lyrics_view.clone();
+        let search_enabled = Rc::clone(&self.online_search_enabled);
         library_view.connect_search_lyrics(move |track| {
-            open_track_web_search(&search_parent, &search_toast, &track, false);
+            open_lyrics_search_dialog(
+                &search_parent,
+                &search_toast,
+                &search_lyrics_view,
+                track,
+                Rc::clone(&search_enabled),
+            );
         });
-        let cover_parent = window.clone();
         let cover_toast = toast_overlay.clone();
+        let cover_enabled = Rc::clone(&self.online_search_enabled);
         library_view.connect_search_cover(move |track| {
-            open_track_web_search(&cover_parent, &cover_toast, &track, true);
+            open_google_cover_search(&cover_toast, &track, &cover_enabled);
         });
         let lyrics_back_stack = stack.clone();
-        lyrics_view.connect_back(move || lyrics_back_stack.set_visible_child_name("library"));
+        let lyrics_return_to = Rc::new(RefCell::new(String::from("library")));
+        let return_state = Rc::clone(&lyrics_return_to);
+        lyrics_view.connect_back(move || {
+            lyrics_back_stack.set_visible_child_name(&return_state.borrow());
+        });
         let lyrics_open_parent = window.clone();
         let lyrics_open_toast = toast_overlay.clone();
         let lyrics_open_view = lyrics_view.clone();
@@ -611,8 +659,16 @@ impl FedplayApp {
         });
         let lyrics_search_parent = window.clone();
         let lyrics_search_toast = toast_overlay.clone();
+        let lyrics_search_enabled = Rc::clone(&self.online_search_enabled);
+        let lyrics_search_view = lyrics_view.clone();
         lyrics_view.connect_search(move |track| {
-            open_track_web_search(&lyrics_search_parent, &lyrics_search_toast, &track, false);
+            open_lyrics_search_dialog(
+                &lyrics_search_parent,
+                &lyrics_search_toast,
+                &lyrics_search_view,
+                track,
+                Rc::clone(&lyrics_search_enabled),
+            );
         });
         let lyrics_for_track = lyrics_view.clone();
         player_bar.connect_track_changed(move |track| lyrics_for_track.set_track(&track));
@@ -624,6 +680,11 @@ impl FedplayApp {
         let lyrics_stack = stack.clone();
         let lyrics_player = Rc::clone(player_bar);
         player_bar.connect_show_lyrics(move || {
+            *lyrics_return_to.borrow_mut() = lyrics_stack
+                .visible_child_name()
+                .map(|name| name.to_string())
+                .filter(|name| name != "lyrics")
+                .unwrap_or_else(|| "library".to_string());
             if let Some(track) = lyrics_player.get_current_track() {
                 lyrics_for_button.set_track(&track);
             }
@@ -636,6 +697,56 @@ impl FedplayApp {
             crate::views::collection_view::Mode::Albums,
         );
         let playlists_view = PlaylistsView::new();
+        self.setup_shortcuts(
+            window,
+            player_bar,
+            Rc::clone(&library_view),
+            vec![artists_view.clone(), albums_view.clone()],
+            playlists_view.clone(),
+        );
+        let artist_stack = stack.clone();
+        let artist_title = title.clone();
+        let artist_rows = sidebar.list_box.clone();
+        let artist_view = artists_view.clone();
+        let artist_library = Rc::clone(&library_view);
+        let artist_navigation: Rc<dyn Fn(Track)> = Rc::new(move |track| {
+            let name = crate::i18n::artist_name(&track.display_artist());
+            artist_view.set_tracks(artist_library.tracks_snapshot());
+            artist_view.show_artist(&name);
+            artist_stack.set_visible_child_name("artists");
+            artist_title.set_title(&crate::i18n::tr("Artists"));
+            let count = artist_library
+                .tracks_snapshot()
+                .iter()
+                .map(Track::display_artist)
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+            artist_title.set_subtitle(&crate::i18n::count(count, "{n} artist", "{n} artists"));
+            if let Some(row) = artist_rows.row_at_index(1) {
+                artist_rows.select_row(Some(&row));
+            }
+        });
+        let navigate_from_table = Rc::clone(&artist_navigation);
+        library_view.connect_artist_activated(move |track| navigate_from_table(track));
+        let navigate_from_player = Rc::clone(&artist_navigation);
+        player_bar.connect_artist_activated(move |track| navigate_from_player(track));
+        let album_stack = stack.clone();
+        let album_title = title.clone();
+        let album_rows = sidebar.list_box.clone();
+        let album_view = albums_view.clone();
+        let album_library = Rc::clone(&library_view);
+        player_bar.connect_album_activated(move |track| {
+            album_view.set_tracks(album_library.tracks_snapshot());
+            if let Some(row) = album_rows.row_at_index(2) {
+                album_rows.select_row(Some(&row));
+            }
+            album_view.show_album_for_track(&track);
+            album_stack.set_visible_child_name("albums");
+            album_title.set_title(&crate::i18n::tr("Albums"));
+            album_title.set_subtitle(&crate::i18n::album_name(
+                track.metadata.album.as_deref().unwrap_or(""),
+            ));
+        });
         let export_toast = toast_overlay.clone();
         playlists_view.connect_exported(move |count| {
             show_toast(
@@ -672,27 +783,12 @@ impl FedplayApp {
                 refresh_playlists.refresh();
             }
         });
-        let search_button = gtk4::ToggleButton::new();
-        search_button.set_icon_name("system-search-symbolic");
-        crate::i18n::action_label(&search_button, "Search music");
-        search_button.add_css_class("flat");
-        let search_view = Rc::clone(&library_view);
-        let search_stack = stack.clone();
-        search_button.connect_toggled(move |button| {
-            if button.is_active() {
-                search_stack.set_visible_child_name("library");
-            }
-            search_view.show_search(button.is_active());
-        });
-        header.pack_end(&search_button);
         let search_action = gtk4::gio::SimpleAction::new("search", None);
-        let search_button_action = search_button.clone();
-        let search_focus = Rc::clone(&library_view);
+        let search_entry = sidebar.search.clone();
         let search_stack = stack.clone();
         search_action.connect_activate(move |_, _| {
             search_stack.set_visible_child_name("library");
-            search_button_action.set_active(true);
-            search_focus.show_search(true);
+            search_entry.grab_focus();
         });
         window.add_action(&search_action);
         self.app
@@ -1212,7 +1308,6 @@ impl FedplayApp {
         crate::i18n::action_label(&redo_button, "Redo metadata edit");
         undo_button.set_sensitive(false);
         redo_button.set_sensitive(false);
-        header.pack_end(&edit_button);
         header.pack_end(&undo_button);
         header.pack_end(&redo_button);
 
@@ -1227,45 +1322,47 @@ impl FedplayApp {
         let undo = undo_button.clone();
         let redo = redo_button.clone();
         edit_button.connect_clicked(move |_| {
-            let Some(mut track) = view
-                .get_selected_track()
-                .or_else(|| player.get_current_track())
-            else {
+            let selected = view.get_selected_tracks();
+            if selected.is_empty() {
                 show_toast(&toast, &crate::i18n::tr("No track selected for editing"));
                 return;
-            };
-            let path = track.path.clone();
-            let player = Rc::clone(&player);
-            let toast = toast.clone();
-            let library = Arc::clone(&library);
-            let queue = Rc::clone(&queue);
-            let view = Rc::clone(&view);
-            let history = Rc::clone(&history_edit);
-            let undo = undo.clone();
-            let redo = redo.clone();
-            let parent = parent.clone();
-            crate::background::run(
-                move || read_metadata(&path),
-                move |result| {
-                    if let Ok(metadata) = result {
-                        track.metadata = metadata;
-                    }
-                    let before = track.clone();
-                    let on_saved = Rc::new(move |updated: Track| {
-                        history
-                            .borrow_mut()
-                            .undo
-                            .push((before.clone(), updated.clone()));
-                        history.borrow_mut().redo.clear();
-                        undo.set_sensitive(true);
-                        redo.set_sensitive(false);
-                        refresh_edited_track(&updated, &library, &queue, &view, &player, &toast);
+            }
+            if selected.len() > 1 {
+                let library = Arc::clone(&library);
+                let queue = Rc::clone(&queue);
+                let player = Rc::clone(&player);
+                let view = Rc::clone(&view);
+                let toast = toast.clone();
+                let parent = parent.clone();
+                let dialog = TagEditorDialog::new_bulk(
+                    selected,
+                    Rc::new(move |updated_tracks| {
+                        refresh_edited_tracks(
+                            updated_tracks,
+                            &library,
+                            &queue,
+                            &view,
+                            &player,
+                            &toast,
+                        );
                         show_toast(&toast, &crate::i18n::tr("Metadata saved successfully"));
-                    });
-                    let dialog = TagEditorDialog::new(&track, on_saved);
-                    dialog.widget.set_transient_for(Some(&parent));
-                    dialog.widget.present();
-                },
+                    }),
+                );
+                dialog.widget.set_transient_for(Some(&parent));
+                dialog.widget.present();
+                return;
+            }
+            open_track_editor(
+                selected[0].clone(),
+                parent.clone(),
+                Rc::clone(&player),
+                toast.clone(),
+                Arc::clone(&library),
+                Rc::clone(&queue),
+                Rc::clone(&view),
+                Rc::clone(&history_edit),
+                undo.clone(),
+                redo.clone(),
             );
         });
 
@@ -1346,6 +1443,40 @@ impl FedplayApp {
         window.add_action(&action);
         self.app
             .set_accels_for_action("win.edit-tags", &["<Control>e"]);
+        let current_action = gtk4::gio::SimpleAction::new("edit-current-tags", None);
+        let current_player = Rc::clone(player_bar);
+        let current_parent = window.clone();
+        let current_toast = toast_overlay.clone();
+        let current_library = Arc::clone(&self.library);
+        let current_queue = Rc::clone(&self.playback_queue);
+        let current_view = Rc::clone(&library_view);
+        let current_history = Rc::clone(&history);
+        let current_undo = undo_button.clone();
+        let current_redo = redo_button.clone();
+        current_action.connect_activate(move |_, _| {
+            let Some(track) = current_player.get_current_track() else {
+                show_toast(
+                    &current_toast,
+                    &crate::i18n::tr("No track selected for editing"),
+                );
+                return;
+            };
+            open_track_editor(
+                track,
+                current_parent.clone(),
+                Rc::clone(&current_player),
+                current_toast.clone(),
+                Arc::clone(&current_library),
+                Rc::clone(&current_queue),
+                Rc::clone(&current_view),
+                Rc::clone(&current_history),
+                current_undo.clone(),
+                current_redo.clone(),
+            );
+        });
+        window.add_action(&current_action);
+        self.app
+            .set_accels_for_action("win.edit-current-tags", &["<Control>i"]);
     }
 
     // --------------------------------------------------
@@ -1377,6 +1508,27 @@ pub(crate) fn preferences_path() -> Option<PathBuf> {
         .map(|path| path.join("fedplay/appearance"))
 }
 
+fn online_search_preference_path() -> Option<PathBuf> {
+    preferences_path().and_then(|path| path.parent().map(|parent| parent.join("online-search")))
+}
+
+fn read_online_search_enabled() -> bool {
+    online_search_preference_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|value| value.trim() != "false")
+        .unwrap_or(true)
+}
+
+fn save_online_search_enabled(enabled: bool) {
+    let Some(path) = online_search_preference_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, enabled.to_string());
+}
+
 fn read_color_scheme() -> String {
     preferences_path()
         .and_then(|path| fs::read_to_string(path).ok())
@@ -1387,17 +1539,27 @@ fn apply_color_scheme(scheme: &str) {
     let scheme = match scheme {
         "light" => adw::ColorScheme::ForceLight,
         "dark" => adw::ColorScheme::ForceDark,
-        _ => adw::ColorScheme::PreferDark,
+        _ => adw::ColorScheme::Default,
     };
     adw::StyleManager::default().set_color_scheme(scheme);
 }
 
-fn show_preferences(parent: &adw::ApplicationWindow, notifications: Rc<Cell<bool>>) {
+fn show_preferences(
+    parent: &adw::ApplicationWindow,
+    notifications: Rc<Cell<bool>>,
+    online_search_enabled: Rc<Cell<bool>>,
+    library: Arc<Mutex<LibraryManager>>,
+    library_view: Rc<LibraryView>,
+    playback_queue: Rc<RefCell<PlaybackQueue>>,
+    collection_views: Vec<crate::views::collection_view::CollectionView>,
+    playlists_view: PlaylistsView,
+) {
     let window = adw::PreferencesWindow::builder()
         .title(crate::i18n::tr("Preferences"))
         .transient_for(parent)
         .modal(true)
         .build();
+    window.set_resizable(false);
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
     group.set_title(&crate::i18n::tr("Appearance"));
@@ -1458,6 +1620,101 @@ fn show_preferences(parent: &adw::ApplicationWindow, notifications: Rc<Cell<bool
     });
     language_group.add(&language_row);
     page.add(&language_group);
+    let folders_group = adw::PreferencesGroup::new();
+    folders_group.set_title(&crate::i18n::tr("Music folders"));
+    let current_folder = adw::ActionRow::new();
+    current_folder.set_subtitle(&crate::i18n::tr("Current music folder"));
+    current_folder.set_margin_bottom(8);
+    current_folder.add_prefix(&gtk4::Image::from_icon_name("folder-music-symbolic"));
+    if let Ok(manager) = library.lock() {
+        if let Ok(path) = manager.current_music_folder() {
+            if let Some(path) = path {
+                current_folder.set_title(&path.display().to_string());
+            } else {
+                current_folder.set_title(&crate::i18n::tr("No music folder selected"));
+            }
+        }
+    }
+    folders_group.add(&current_folder);
+    let add_folder = gtk4::Button::with_label(&crate::i18n::tr("Add music folder"));
+    add_folder.add_css_class("pill");
+    add_folder.set_halign(gtk4::Align::Start);
+    add_folder.set_margin_top(10);
+    add_folder.set_margin_bottom(8);
+    let parent_window = window.clone();
+    let folder_row = current_folder.clone();
+    let folder_view = Rc::clone(&library_view);
+    let folder_queue = Rc::clone(&playback_queue);
+    let folder_collections = collection_views.clone();
+    let folder_playlists = playlists_view.clone();
+    add_folder.connect_clicked(move |_| {
+        let chooser = crate::file_chooser::dialog("Select music folder");
+        let row = folder_row.clone();
+        let view = Rc::clone(&folder_view);
+        let queue = Rc::clone(&folder_queue);
+        let collections = folder_collections.clone();
+        let playlists = folder_playlists.clone();
+        chooser.select_folder(
+            Some(&parent_window),
+            None::<&gtk4::gio::Cancellable>,
+            move |result| {
+                let file = match result {
+                    Ok(file) => file,
+                    Err(error) => {
+                        crate::file_chooser::report_error(&error);
+                        return;
+                    }
+                };
+                let Some(path) = file.path() else { return };
+                let view = Rc::clone(&view);
+                let queue = Rc::clone(&queue);
+                let collections = collections.clone();
+                let playlists = playlists.clone();
+                crate::background::library(
+                    move |manager| {
+                        manager
+                            .import_directory(&path)
+                            .map_err(|error| error.to_string())?;
+                        let tracks = manager.get_tracks().map_err(|error| error.to_string())?;
+                        let current_folder = manager
+                            .current_music_folder()
+                            .map_err(|error| error.to_string())?;
+                        Ok::<_, String>((tracks, current_folder))
+                    },
+                    move |result| match result {
+                        Ok((tracks, current_folder)) => {
+                            queue.borrow_mut().replace_tracks(tracks.clone());
+                            view.set_tracks(tracks.clone());
+                            for collection in collections {
+                                collection.set_tracks(tracks.clone());
+                            }
+                            playlists.refresh();
+                            if let Some(path) = current_folder {
+                                row.set_title(&path.display().to_string());
+                            }
+                        }
+                        Err(error) => eprintln!("Could not scan music folder: {error}"),
+                    },
+                );
+            },
+        );
+    });
+    folders_group.add(&add_folder);
+    page.add(&folders_group);
+    let online_group = adw::PreferencesGroup::new();
+    online_group.set_title(&crate::i18n::tr("Online search"));
+    let online_row = adw::SwitchRow::new();
+    online_row.set_title(&crate::i18n::tr("Allow online searches"));
+    online_row.set_subtitle(&crate::i18n::tr(
+        "Track title, artist and album may be sent to lyric and cover services",
+    ));
+    online_row.set_active(online_search_enabled.get());
+    online_row.connect_active_notify(move |row| {
+        online_search_enabled.set(row.is_active());
+        save_online_search_enabled(row.is_active());
+    });
+    online_group.add(&online_row);
+    page.add(&online_group);
     let notification_group = adw::PreferencesGroup::new();
     notification_group.set_title(&crate::i18n::tr("Notifications"));
     let notification_row = adw::SwitchRow::new();
@@ -1478,6 +1735,44 @@ fn show_preferences(parent: &adw::ApplicationWindow, notifications: Rc<Cell<bool
 struct EditHistory {
     undo: Vec<(Track, Track)>,
     redo: Vec<(Track, Track)>,
+}
+
+fn open_track_editor(
+    mut track: Track,
+    parent: adw::ApplicationWindow,
+    player: Rc<PlayerBar>,
+    toast: adw::ToastOverlay,
+    library: Arc<Mutex<LibraryManager>>,
+    queue: Rc<RefCell<PlaybackQueue>>,
+    view: Rc<LibraryView>,
+    history: Rc<RefCell<EditHistory>>,
+    undo: gtk4::Button,
+    redo: gtk4::Button,
+) {
+    let path = track.path.clone();
+    crate::background::run(
+        move || read_metadata(&path),
+        move |result| {
+            if let Ok(metadata) = result {
+                track.metadata = metadata;
+            }
+            let before = track.clone();
+            let saved = Rc::new(move |updated: Track| {
+                history
+                    .borrow_mut()
+                    .undo
+                    .push((before.clone(), updated.clone()));
+                history.borrow_mut().redo.clear();
+                undo.set_sensitive(true);
+                redo.set_sensitive(false);
+                refresh_edited_track(&updated, &library, &queue, &view, &player, &toast);
+                show_toast(&toast, &crate::i18n::tr("Metadata saved successfully"));
+            });
+            let dialog = TagEditorDialog::new(&track, saved);
+            dialog.widget.set_transient_for(Some(&parent));
+            dialog.widget.present();
+        },
+    );
 }
 
 fn refresh_edited_track(
@@ -1519,6 +1814,52 @@ fn refresh_edited_track(
                 &crate::i18n::tr("Could not update the library: {error}")
                     .replace("{error}", &error),
             ),
+        },
+    );
+}
+
+fn refresh_edited_tracks(
+    tracks: Vec<Track>,
+    _library: &Arc<Mutex<LibraryManager>>,
+    queue: &Rc<RefCell<PlaybackQueue>>,
+    view: &Rc<LibraryView>,
+    player: &Rc<PlayerBar>,
+    toast: &adw::ToastOverlay,
+) {
+    for track in &tracks {
+        crate::artwork::invalidate(&track.path);
+        if player
+            .get_current_track()
+            .is_some_and(|current| current.path == track.path)
+        {
+            player.set_track(track);
+        }
+    }
+    crate::background::library(
+        move |manager| {
+            for track in &tracks {
+                manager
+                    .update_track_metadata(track)
+                    .map_err(|error| error.to_string())?;
+            }
+            let updated = manager.get_tracks().map_err(|error| error.to_string())?;
+            Ok::<Vec<Track>, String>(updated)
+        },
+        {
+            let queue = Rc::clone(queue);
+            let view = Rc::clone(view);
+            let toast = toast.clone();
+            move |result: Result<Vec<Track>, String>| match result {
+                Ok(updated) => {
+                    queue.borrow_mut().replace_tracks(updated.clone());
+                    view.set_tracks(updated);
+                }
+                Err(error) => show_toast(
+                    &toast,
+                    &crate::i18n::tr("Could not update the library: {error}")
+                        .replace("{error}", &error),
+                ),
+            }
         },
     );
 }
@@ -1825,6 +2166,112 @@ fn show_add_to_playlist_dialog(
     );
 }
 
+fn show_current_queue(
+    parent: &adw::ApplicationWindow,
+    queue: Rc<RefCell<PlaybackQueue>>,
+    player: Rc<RefCell<GStreamerPlayer>>,
+    player_bar: Rc<PlayerBar>,
+) {
+    let (tracks, current_id) = {
+        let queue = queue.borrow();
+        (
+            queue.tracks().to_vec(),
+            queue.current().map(|track| track.id),
+        )
+    };
+    let window = adw::Window::builder()
+        .title(crate::i18n::tr("Current playlist"))
+        .default_width(520)
+        .default_height(640)
+        .modal(true)
+        .transient_for(parent)
+        .resizable(false)
+        .build();
+    let escape = gtk4::EventControllerKey::new();
+    let close_window = window.clone();
+    escape.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk4::gdk::Key::Escape {
+            close_window.close();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(escape);
+    crate::theme::attach(&window);
+    let header = adw::HeaderBar::new();
+    let title = adw::WindowTitle::new(&crate::i18n::tr("Current playlist"), "");
+    header.set_title_widget(Some(&title));
+    let list = gtk4::ListBox::new();
+    list.add_css_class("sound-list");
+    list.set_selection_mode(gtk4::SelectionMode::Single);
+    for (index, track) in tracks.iter().enumerate() {
+        let row = gtk4::ListBoxRow::new();
+        let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        line.set_margin_start(14);
+        line.set_margin_end(14);
+        line.set_margin_top(9);
+        line.set_margin_bottom(9);
+        let number = gtk4::Label::new(Some(&(index + 1).to_string()));
+        number.add_css_class("numeric-mono");
+        number.set_width_chars(3);
+        number.set_halign(gtk4::Align::Start);
+        line.append(&number);
+        let details = gtk4::Box::new(gtk4::Orientation::Vertical, 3);
+        details.set_hexpand(true);
+        let track_title = gtk4::Label::new(Some(&track.display_title()));
+        track_title.set_halign(gtk4::Align::Start);
+        track_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        track_title.add_css_class("track-title");
+        details.append(&track_title);
+        let artist = gtk4::Label::new(Some(&crate::i18n::artist_name(&track.display_artist())));
+        artist.set_halign(gtk4::Align::Start);
+        artist.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        artist.add_css_class("track-artist");
+        details.append(&artist);
+        line.append(&details);
+        if current_id == Some(track.id) {
+            let playing = gtk4::Label::new(Some(&crate::i18n::tr("Now playing")));
+            playing.add_css_class("format-badge");
+            line.append(&playing);
+        }
+        row.set_child(Some(&line));
+        list.append(&row);
+    }
+    if tracks.is_empty() {
+        let empty = gtk4::Label::new(Some(&crate::i18n::tr("The current playlist is empty")));
+        empty.set_margin_top(24);
+        empty.set_margin_bottom(24);
+        empty.add_css_class("dim-label");
+        list.append(&empty);
+    }
+    let queue_for_play = Rc::clone(&queue);
+    let player_for_play = Rc::clone(&player);
+    let bar_for_play = Rc::clone(&player_bar);
+    let close_window = window.clone();
+    list.connect_row_activated(move |_, row| {
+        let index = row.index() as usize;
+        let Some(track) = tracks.get(index).cloned() else {
+            return;
+        };
+        queue_for_play.borrow_mut().set_current(index);
+        if let Err(error) = load_track(&player_for_play, &bar_for_play, track) {
+            eprintln!("Could not play selected queue track: {error}");
+            return;
+        }
+        close_window.close();
+    });
+    let scroll = gtk4::ScrolledWindow::new();
+    scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&list));
+    let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    content.append(&header);
+    content.append(&scroll);
+    window.set_content(Some(&content));
+    window.present();
+}
+
 fn open_lyrics_file_dialog(
     parent: &adw::ApplicationWindow,
     toast: &adw::ToastOverlay,
@@ -1953,32 +2400,185 @@ fn paste_lyrics_dialog(
     dialog.present();
 }
 
-fn open_track_web_search(
-    _parent: &adw::ApplicationWindow,
+fn search_error_text(error: crate::online_search::SearchError) -> String {
+    use crate::online_search::SearchError;
+    crate::i18n::tr(match error {
+        SearchError::NoResults => "No online results found",
+        SearchError::RateLimited => "The search service is busy. Try again shortly",
+        SearchError::Network => "Could not reach the search service",
+        SearchError::Service => "The search service returned an invalid response",
+    })
+    .to_string()
+}
+
+fn open_lyrics_search_dialog(
+    parent: &adw::ApplicationWindow,
     toast: &adw::ToastOverlay,
-    track: &Track,
-    image_search: bool,
+    lyrics_view: &crate::views::LyricsView,
+    track: Track,
+    online_search_enabled: Rc<Cell<bool>>,
 ) {
-    let query = if image_search {
-        format!(
-            "{} {} {} album cover",
-            track.display_title(),
-            track.display_artist(),
-            track.metadata.album.as_deref().unwrap_or("")
-        )
-    } else {
-        format!(
-            "{} {} lyrics",
+    if !online_search_enabled.get() {
+        show_toast(
+            toast,
+            &crate::i18n::tr("Online searches are disabled in Preferences"),
+        );
+        return;
+    }
+    let dialog = adw::MessageDialog::new(
+        Some(parent),
+        Some(&crate::i18n::tr("Search lyrics online")),
+        Some(&format!(
+            "{} — {}",
             track.display_title(),
             track.display_artist()
-        )
-    };
+        )),
+    );
+    dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
+    dialog.add_response("save", &crate::i18n::tr("Save selected lyrics"));
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("save", false);
+
+    let content = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    let note = gtk4::Label::new(Some(&crate::i18n::tr(
+        "Choose a match. Saving writes an LRC file next to the track and replaces an existing LRC file.",
+    )));
+    note.set_wrap(true);
+    note.set_halign(gtk4::Align::Start);
+    let status = gtk4::Label::new(Some(&crate::i18n::tr("Searching LRCLIB…")));
+    status.set_halign(gtk4::Align::Start);
+    let list = gtk4::ListBox::new();
+    list.set_selection_mode(gtk4::SelectionMode::Single);
+    list.add_css_class("boxed-list");
+    let scroll = gtk4::ScrolledWindow::new();
+    scroll.set_min_content_height(240);
+    scroll.set_min_content_width(500);
+    scroll.set_child(Some(&list));
+    content.append(&note);
+    content.append(&status);
+    content.append(&scroll);
+    dialog.set_extra_child(Some(&content));
+
+    let candidates = Rc::new(RefCell::new(
+        Vec::<crate::online_search::LyricsCandidate>::new(),
+    ));
+    let lyrics_view = lyrics_view.clone();
+    let result_toast = toast.clone();
+    let list_for_response = list.clone();
+    let track_for_response = track.clone();
+    let selected_candidates = Rc::clone(&candidates);
+    dialog.connect_response(None, move |dialog, response| {
+        if response != "save" {
+            return;
+        }
+        let Some(row) = list_for_response.selected_row() else {
+            return;
+        };
+        let Some(candidate) = selected_candidates
+            .borrow()
+            .get(row.index() as usize)
+            .cloned()
+        else {
+            return;
+        };
+        let selected_track = track_for_response.clone();
+        let updated_track = track_for_response.clone();
+        let view = lyrics_view.clone();
+        let result_toast = result_toast.clone();
+        crate::background::run(
+            move || crate::views::lyrics_view::store_lyrics(&selected_track, &candidate.content),
+            move |result| match result {
+                Ok(()) => {
+                    view.set_track(&updated_track);
+                    show_toast(
+                        &result_toast,
+                        &crate::i18n::tr("Lyrics saved for {title}")
+                            .replace("{title}", &updated_track.display_title()),
+                    );
+                }
+                Err(error) => show_toast(
+                    &result_toast,
+                    &crate::i18n::tr("Could not save lyrics: {error}").replace("{error}", &error),
+                ),
+            },
+        );
+        dialog.close();
+    });
+    dialog.present();
+
+    let dialog_for_result = dialog.clone();
+    let status_for_result = status.clone();
+    let list_for_result = list.clone();
+    let track_for_search = track.clone();
+    crate::background::run(
+        move || crate::online_search::search_lyrics(&track_for_search),
+        move |result| match result {
+            Ok(found) => {
+                status_for_result.set_visible(false);
+                for candidate in &found {
+                    let row = gtk4::ListBoxRow::new();
+                    let labels = gtk4::Box::new(gtk4::Orientation::Vertical, 3);
+                    labels.set_margin_start(10);
+                    labels.set_margin_end(10);
+                    labels.set_margin_top(8);
+                    labels.set_margin_bottom(8);
+                    let title = gtk4::Label::new(Some(&candidate.title));
+                    title.set_halign(gtk4::Align::Start);
+                    title.add_css_class("heading");
+                    let duration = candidate.duration.map(|duration| {
+                        format!("{}:{:02}", duration / 60_000, duration / 1_000 % 60)
+                    });
+                    let details = format!(
+                        "{} · {}{} · {}",
+                        candidate.artist,
+                        candidate.album,
+                        duration
+                            .map(|duration| format!(" · {duration}"))
+                            .unwrap_or_default(),
+                        if candidate.synchronized {
+                            crate::i18n::tr("Synchronized").to_string()
+                        } else {
+                            crate::i18n::tr("Plain lyrics").to_string()
+                        }
+                    );
+                    let details = gtk4::Label::new(Some(&details));
+                    details.set_halign(gtk4::Align::Start);
+                    details.add_css_class("dim-label");
+                    labels.append(&title);
+                    labels.append(&details);
+                    row.set_child(Some(&labels));
+                    list_for_result.append(&row);
+                }
+                *candidates.borrow_mut() = found;
+                list_for_result.select_row(list_for_result.row_at_index(0).as_ref());
+                dialog_for_result.set_response_enabled("save", true);
+            }
+            Err(error) => status_for_result.set_text(&search_error_text(error)),
+        },
+    );
+}
+
+fn open_google_cover_search(
+    toast: &adw::ToastOverlay,
+    track: &Track,
+    online_search_enabled: &Rc<Cell<bool>>,
+) {
+    if !online_search_enabled.get() {
+        show_toast(
+            toast,
+            &crate::i18n::tr("Online searches are disabled in Preferences"),
+        );
+        return;
+    }
+    let album = track.metadata.album.as_deref().unwrap_or("");
+    let query = format!(
+        "{} {} {} album cover (site:open.spotify.com OR site:soundcloud.com)",
+        track.display_artist(),
+        album,
+        track.display_title()
+    );
     let encoded = gtk4::glib::uri_escape_string(query, None::<&str>, true);
-    let uri = if image_search {
-        format!("https://duckduckgo.com/?q={encoded}&iax=images&ia=images")
-    } else {
-        format!("https://duckduckgo.com/?q={encoded}")
-    };
+    let uri = format!("https://www.google.com/search?tbm=isch&q={encoded}");
     if let Err(error) =
         gtk4::gio::AppInfo::launch_default_for_uri(&uri, None::<&gtk4::gio::AppLaunchContext>)
     {
@@ -1987,7 +2587,12 @@ fn open_track_web_search(
             &crate::i18n::tr("Could not open search: {error}")
                 .replace("{error}", &error.to_string()),
         );
+        return;
     }
+    show_toast(
+        toast,
+        &crate::i18n::tr("Search Google Images, then use Change cover to apply the image"),
+    );
 }
 
 fn show_toast(overlay: &adw::ToastOverlay, message: &str) {

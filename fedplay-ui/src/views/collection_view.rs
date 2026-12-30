@@ -54,6 +54,47 @@ impl CollectionView {
         self.render();
     }
 
+    pub fn show_artist(&self, name: &str) {
+        if self.mode == Mode::Artists {
+            *self.selected_artist.borrow_mut() = Some(name.to_string());
+            self.render();
+        }
+    }
+
+    pub fn show_album_for_track(&self, selected: &Track) {
+        if self.mode != Mode::Albums {
+            return;
+        }
+        let album_tag = selected.metadata.album.as_deref().unwrap_or("").trim();
+        let missing_album = album_tag.is_empty()
+            || album_tag.eq_ignore_ascii_case("Unknown album")
+            || album_tag.eq_ignore_ascii_case("Álbum Desconhecido");
+        let selected_artist = crate::i18n::artist_name(&selected.display_artist());
+        let matches = self
+            .tracks
+            .borrow()
+            .iter()
+            .filter(|track| {
+                let album = track.metadata.album.as_deref().unwrap_or("").trim();
+                let track_missing = album.is_empty()
+                    || album.eq_ignore_ascii_case("Unknown album")
+                    || album.eq_ignore_ascii_case("Álbum Desconhecido");
+                if missing_album {
+                    track_missing
+                } else {
+                    !track_missing
+                        && album.eq_ignore_ascii_case(album_tag)
+                        && crate::i18n::artist_name(&track.display_artist()) == selected_artist
+                }
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if !matches.is_empty() {
+            let name = crate::i18n::album_name(album_tag);
+            self.show_album(&name, &matches);
+        }
+    }
+
     fn render(&self) {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
@@ -63,9 +104,17 @@ impl CollectionView {
         let mut artists: BTreeMap<String, Vec<Track>> = BTreeMap::new();
         for track in tracks {
             let artist = crate::i18n::artist_name(&track.display_artist());
-            let album = crate::i18n::album_name(&track.metadata.album.clone().unwrap_or_default());
+            let album_tag = track.metadata.album.as_deref().unwrap_or("").trim();
+            let missing_album = album_tag.is_empty()
+                || album_tag.eq_ignore_ascii_case("Unknown album")
+                || album_tag.eq_ignore_ascii_case("Álbum Desconhecido");
+            let (album_artist, album) = if missing_album {
+                (String::new(), crate::i18n::tr("Unknown album").to_string())
+            } else {
+                (artist.clone(), crate::i18n::album_name(album_tag))
+            };
             albums
-                .entry((artist.clone(), album))
+                .entry((album_artist, album))
                 .or_default()
                 .push(track.clone());
             artists.entry(artist).or_default().push(track);
@@ -81,7 +130,12 @@ impl CollectionView {
             grid.set_row_spacing(16);
             grid.set_column_spacing(16);
             for ((artist, album), tracks) in albums {
-                let card = album_card(&album, &artist, &tracks);
+                let display_artist = if artist.is_empty() {
+                    crate::i18n::tr("Various artists").to_string()
+                } else {
+                    artist
+                };
+                let card = album_card(&album, &display_artist, &tracks);
                 let view = self.clone();
                 card.connect_clicked(move |_| view.show_album(&album, &tracks));
                 grid.insert(&card, -1);
@@ -143,11 +197,22 @@ impl CollectionView {
                 grid.set_min_children_per_line(2);
                 grid.set_row_spacing(12);
                 grid.set_column_spacing(12);
-                for ((artist, album), tracks) in albums
-                    .into_iter()
-                    .filter(|((artist, _), _)| artist == &name)
+                for ((artist, album), tracks) in
+                    albums.into_iter().filter(|((artist, album), tracks)| {
+                        artist == &name
+                            || (artist.is_empty()
+                                && album == &crate::i18n::tr("Unknown album")
+                                && tracks.iter().any(|track| {
+                                    crate::i18n::artist_name(&track.display_artist()) == name
+                                }))
+                    })
                 {
-                    let card = album_card(&album, &artist, &tracks);
+                    let display_artist = if artist.is_empty() {
+                        name.clone()
+                    } else {
+                        artist
+                    };
+                    let card = album_card(&album, &display_artist, &tracks);
                     let view = self.clone();
                     card.connect_clicked(move |_| view.show_album(&album, &tracks));
                     grid.insert(&card, -1);
@@ -165,6 +230,13 @@ impl CollectionView {
             grid.set_max_children_per_line(2);
             grid.set_row_spacing(8);
             grid.set_column_spacing(8);
+            let mut artists = artists.into_iter().collect::<Vec<_>>();
+            artists.sort_by(|left, right| {
+                left.0
+                    .to_lowercase()
+                    .cmp(&right.0.to_lowercase())
+                    .then_with(|| left.0.cmp(&right.0))
+            });
             for (name, tracks) in artists {
                 let card = gtk4::Button::new();
                 card.add_css_class("artist-card");
@@ -194,7 +266,11 @@ impl CollectionView {
                 });
                 grid.insert(&card, -1);
             }
-            names.append(&grid);
+            let artist_scroll = gtk4::ScrolledWindow::new();
+            artist_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+            artist_scroll.set_vexpand(true);
+            artist_scroll.set_child(Some(&grid));
+            names.append(&artist_scroll);
             split.append(&names);
             self.content.append(&split);
         }
