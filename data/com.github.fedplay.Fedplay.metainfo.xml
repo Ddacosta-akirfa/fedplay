@@ -5,6 +5,10 @@
   <summary>Play and organize local music</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
+  <url type="homepage">https://github.com/Ddacosta-akirfa/fedplay</url>
+  <developer id="com.github.fedplay">
+    <name>Fedplay contributors</name>
+  </developer>
   <description>
     <p>Fedplay is a local audio player with a music library, playlists and metadata editing.</p>
   </description>

@@ -10,7 +10,7 @@ finish-args:
   - --socket=fallback-x11
   - --socket=pulseaudio
   - --share=network
-  - --filesystem=xdg-music:ro
+  - --filesystem=xdg-music
   - --own-name=org.mpris.MediaPlayer2.Fedplay
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
@@ -20,7 +20,7 @@ modules:
   - name: fedplay
     buildsystem: simple
     build-commands:
-      - cargo --config packaging/cargo-config.toml build --release --locked --offline
+      - cargo --config=packaging/cargo-config.toml build --release --locked --offline
       - bash packaging/install-data.sh /app
     sources:
       - type: dir
