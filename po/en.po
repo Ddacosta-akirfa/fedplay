@@ -630,3 +630,18 @@ msgstr "Plain lyrics"
 
 msgid "Search Google Images, then use Change cover to apply the image"
 msgstr "Search Google Images, then use Change cover to apply the image"
+
+msgid "About"
+msgstr "About"
+
+msgid "Developer information"
+msgstr "Developer information"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "GitHub"
+msgstr "GitHub"
+
+msgid "Contact"
+msgstr "Contact"
