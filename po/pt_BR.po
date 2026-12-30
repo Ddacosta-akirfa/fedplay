@@ -630,3 +630,18 @@ msgstr "Letra sem sincronização"
 
 msgid "Search Google Images, then use Change cover to apply the image"
 msgstr "Pesquise no Google Imagens e use Alterar capa para aplicar a imagem"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "Developer information"
+msgstr "Dados do desenvolvedor"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "GitHub"
+msgstr "GitHub"
+
+msgid "Contact"
+msgstr "Contacto"

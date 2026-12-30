@@ -1727,6 +1727,38 @@ fn show_preferences(
     });
     notification_group.add(&notification_row);
     page.add(&notification_group);
+    let about_group = adw::PreferencesGroup::new();
+    about_group.set_title(&crate::i18n::tr("About"));
+    let app_row = adw::ActionRow::new();
+    app_row.set_title("FedPlay");
+    app_row.set_subtitle(&crate::i18n::tr("Developer information"));
+    about_group.add(&app_row);
+
+    let name_row = adw::ActionRow::new();
+    name_row.set_title(&crate::i18n::tr("Name"));
+    name_row.set_subtitle("Daniel Ddacosta");
+    about_group.add(&name_row);
+
+    for (title, label, uri) in [
+        (
+            "GitHub",
+            "Ddacosta-akirfa",
+            "https://github.com/Ddacosta-akirfa",
+        ),
+        (
+            "Contact",
+            "dacostadanyel9@gmail.com",
+            "mailto:dacostadanyel9@gmail.com",
+        ),
+    ] {
+        let row = adw::ActionRow::new();
+        row.set_title(&crate::i18n::tr(title));
+        let link = gtk4::LinkButton::with_label(uri, label);
+        link.set_valign(gtk4::Align::Center);
+        row.add_suffix(&link);
+        about_group.add(&row);
+    }
+    page.add(&about_group);
     window.add(&page);
     window.present();
 }
